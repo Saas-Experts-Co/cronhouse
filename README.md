@@ -1,35 +1,55 @@
-# cronhouse
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/clock-house-wordmark-dark.svg">
+    <img src="assets/clock-house-wordmark-light.svg" alt="cronhouse" width="220">
+  </picture>
+</p>
 
-Cronhouse is an opinionated CLI task harness for teams that work with AI agents. Assign work to a teammate or an agent, run it once or on a schedule, and decide where a person should review it before it continues.
+<p align="center">Schedule AI agent work and pause for human review.</p>
 
-- Assign tasks to people and AI agents in the same workflow.
-- Pause a multi-step run for a teammate to approve, edit, reject, or ask for a redo.
-- Schedule recurring tasks, see what happened on each run, and pause the schedule or skip the next run.
-- Give each project its own tasks and reference files.
-- Use channels to set up custom stages like Draft, Pending Review, and Done.
-- Create agents with their own instructions and reusable skills.
-- Run agents with Codex or Claude Code.
-- Route notifications to the right people and keep an outcome report with each finished run.
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#schedule-the-same-work">Scheduling</a> ·
+  <a href="#commands-youll-use-often">Command reference</a> ·
+  <a href="#development">Development</a>
+</p>
 
-For example, if your marketing team uses cronhouse, you could have an agent draft a blog post and pause for an editor's approval before publishing. Afterward, the team can read the outcome report or ask another agent to review it and suggest changes for next time.
+Cronhouse is a CLI task harness for teams using Codex or Claude Code. Assign a task to a teammate or an agent, run it once or on a schedule, and choose which steps need a person's decision. Each run keeps its activity, proposals, and results together so the team can see what happened.
 
-## Why I built cronhouse
+## What you can do
 
-I had agents and scheduled tasks in my own ChatGPT and Claude setups, and I needed my team to be able to use them too. Scheduled work was hard to keep track of. I had to dig to see what was due, whether it had run, and what it produced.
+- Give agents their own instructions and reusable skills.
+- Let a teammate approve, edit and approve, reject, or request a redo when a run pauses.
+- Check recurring runs, pause a schedule, or skip its next run.
+- Group tasks and reference files by project. Use channels to define stages such as Draft, Pending Review, and Done.
+- Route notifications to teammates when a run needs a decision, fails, or finishes.
 
-I also didn't want a run sitting idle waiting for me when a teammate could make the call. I wanted a task system my team could use together, where people and agents could each own work and someone else could pick up a review while I was away.
+## How it works
 
-## How work is organized
+A task holds the brief, inputs, assignee, and steps. Running a task creates a separate record, so you can compare outcomes across runs or see where a run stopped.
 
-A task holds the brief, inputs, assignee, and steps. Every time it runs, cronhouse saves a separate record with its activity, proposals, and results. That gives you a history to check when a recurring task fails or produces something unexpected.
+For example, a marketing team can ask an agent to draft a blog post and pause the run for an editor's approval before publishing. The editor's decision stays with the proposal, and the team can use the outcome report to improve the next run.
 
-Projects group tasks and shared files. Channels set the task stages and determine who gets notified when a run needs a decision, fails, or finishes. When a run pauses for review, cronhouse saves the proposal and the decision with that run.
+```mermaid
+flowchart LR
+    accTitle: Proposal review in cronhouse
+    accDescr: A run pauses when an agent submits a proposal. Approval continues the run, a redo repeats the proposal step, and rejection stops the run.
+    step["Agent submits a proposal"] --> review{"Run pauses for review"}
+    review -->|Approve or edit and approve| proceed["Continue the run"]
+    review -->|Request a redo| revise["Repeat the proposal step"]
+    revise --> review
+    review -->|Reject| stop["Stop the run"]
+```
 
 Cronhouse keeps its records as files in your cronhouse home. SQLite indexes them by default, and you can use PostgreSQL for the index.
 
-## Run your first task
+## Quickstart
 
-From this checkout, with Node.js 20.11+ and pnpm 10 installed:
+Use Node.js 20.11 or newer and pnpm 10. The example uses Codex to review a sample inventory and pauses before reporting the approved items.
+
+### Set up cronhouse
+
+Install the dependencies and initialize a cronhouse home from this checkout.
 
 ```sh
 pnpm install
@@ -40,7 +60,9 @@ pnpm cronhouse doctor --json
 
 The home defaults to `~/.cronhouse` on Unix and `%USERPROFILE%\.cronhouse` on Windows. Use `--home` or set `CRONHOUSE_HOME` to put it elsewhere. The examples below use `pnpm cronhouse` from the checkout. If you have `cronhouse` on your PATH, you can run it directly.
 
-Install and sign in to the runtime you want to use. This example uses Codex. For Claude Code, use its native sign-in and set `--runtime claude` when you create the agent.
+### Create an agent and load the sample inventory
+
+Install the runtime you want to use. The first command signs in to Codex. For Claude Code, use its native sign-in and set `--runtime claude` when you create the agent.
 
 ```sh
 pnpm cronhouse runtime login codex
@@ -49,7 +71,9 @@ pnpm cronhouse channel create --slug operations --label Operations
 pnpm cronhouse asset put default stock.csv --file packages/cli/testdata/harbor-press/stock.csv
 ```
 
-Save this task as `stock-check.json`. It uses the sample inventory bundled with the checkout.
+### Create and run the task
+
+Save this task as `stock-check.json` at the root of the checkout. It uses the sample inventory you just loaded.
 
 ```json
 {
@@ -71,7 +95,9 @@ pnpm cronhouse task list --channel operations
 pnpm cronhouse task run <task-id>
 ```
 
-When the run pauses, use the run ID from `task run` to find the proposal. Read it before approving. Approval records your decision. `run-worker` continues this foreground run using that decision.
+### Review the proposal and read the report
+
+When the run pauses, use the run ID from `task run` to find the proposal. Read it before approving. Approval records your decision, and `run-worker` continues the foreground run using that decision.
 
 ```sh
 pnpm cronhouse proposal list --run <run-id> --status open
@@ -129,6 +155,14 @@ pnpm test
 ```
 
 The full test suite includes [live Codex scenarios](packages/cli/src/scenarios.test.ts) and requires an authenticated Codex CLI.
+
+See [Contributing](CONTRIBUTING.md) for development guidelines and [Security](SECURITY.md) for vulnerability reporting.
+
+## Why I built cronhouse
+
+I had agents and scheduled tasks in my own ChatGPT and Claude setups, and I needed my team to be able to use them too. I had to dig to see what was due, whether it had run, and what it produced.
+
+I also didn't want a run sitting idle waiting for me when a teammate could make the call. I wanted a task system my team could use together, where people and agents could each own work and someone else could pick up a review while I was away.
 
 ## License
 

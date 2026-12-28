@@ -1,0 +1,8 @@
+[
+  { "id": "T-01", "queue": "Billing", "summary": "Invoice for March reprint" },
+  { "id": "T-07", "queue": "Billing", "summary": "Failed card on file" },
+  { "id": "T-12", "queue": "Access", "summary": "Cannot open the archive locker" },
+  { "id": "T-18", "queue": "Access", "summary": "SSO loop on the desk wiki" },
+  { "id": "T-22", "queue": "Product", "summary": "PDF export drops the last page" },
+  { "id": "T-29", "queue": "Product", "summary": "Search ignores hyphenated SKUs" }
+]

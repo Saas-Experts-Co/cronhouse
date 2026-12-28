@@ -1,0 +1,247 @@
+import { cp } from "node:fs/promises";
+import path from "node:path";
+import type { Ctx } from "../context.js";
+import { newId } from "../ids.js";
+import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
+import { getAgent } from "../objects/agents.js";
+import { getTask } from "../objects/tasks.js";
+import { err, ok, type Result } from "../result.js";
+import { runSchema, type Run } from "../schemas/run.js";
+import { nowIso } from "../time.js";
+import { resolveModel } from "./model.js";
+import { fanOutNotice } from "./notices.js";
+import { hasInflightRun, loadRun } from "./store.js";
+import { resolveInside } from "../safe-path.js";
+import { agentDir, projectAssetsDir, runDir, taskPath } from "../paths.js";
+
+export async function startRun(
+  ctx: Ctx,
+  taskId: string,
+  opts: {
+    model?: string;
+    fromStep?: string;
+    analyzePrior?: boolean;
+    detach?: boolean;
+    priorFailedRunId?: string;
+  } = {},
+): Promise<Result<Run>> {
+  const taskRes = await getTask(ctx, taskId);
+  if (!taskRes.ok) return taskRes;
+  const task = taskRes.data;
+  if (task.isDeleted) return err("conflict", "Cannot run a deleted task");
+  if (!task.assignedAgentSlug) return err("conflict", "Task has no agent assigned");
+  const agentRes = await getAgent(ctx, task.assignedAgentSlug);
+  if (!agentRes.ok) return agentRes;
+  const agent = agentRes.data;
+  if (agent.status !== "active") return err("conflict", `Agent is ${agent.status}`);
+  if (await hasInflightRun(ctx, task.id)) return err("conflict", "Task already has an in-flight run");
+
+  const runtime = agent.runtime === "both" ? "codex" : agent.runtime;
+  const model = resolveModel({ invocationModel: opts.model, task, agent });
+  const now = nowIso();
+  const id = newId();
+  const dir = runDir(ctx.home, task.projectSlug, task.id, id);
+  await ensureDir(path.join(dir, "input", "attachments"));
+  await ensureDir(path.join(dir, "input", "context"));
+  await ensureDir(path.join(dir, "work"));
+  await ensureDir(path.join(dir, "output", "files"));
+  await ensureDir(path.join(dir, "logs"));
+  await ensureDir(path.join(dir, "proposals"));
+
+  const seed = path.join(agentDir(ctx.home, agent.slug), "workspace");
+  try {
+    await cp(seed, path.join(dir, "work"), { recursive: true, force: true });
+  } catch {
+    /* agent workspace may be empty */
+  }
+
+  const run: Run = {
+    id,
+    taskId: task.id,
+    status: "running",
+    runtime,
+    connectionId: runtime,
+    model,
+    nativeSessionId: null,
+    currentStepId: task.subtasks[0]?.id ?? null,
+    startedAt: now,
+    finishedAt: null,
+    lastHeartbeatAt: now,
+    cancelRequestedAt: null,
+    pauseRequestedAt: null,
+    cancelReason: null,
+    failureKind: null,
+    failureText: null,
+    finalSummary: null,
+    priorFailedRunId: opts.priorFailedRunId ?? null,
+    resumeFromStepId: opts.fromStep ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const file = path.join(dir, "run.json");
+  await writeJsonFile(file, run);
+  const contract = {
+    task_id: task.id,
+    run_id: id,
+    title: task.title,
+    description: task.description,
+    project_slug: task.projectSlug,
+    model,
+    runtime,
+    outcome_kind: task.outcomeKind,
+    outcome_destination: task.outcomeDestination,
+    resume_from_step_id: opts.fromStep ?? null,
+    analyze_prior_session_before_resume: Boolean(opts.analyzePrior && opts.fromStep),
+    subtasks_at_start: task.subtasks.map((s) => ({
+      id: s.id,
+      title: s.title,
+      description: s.description,
+      ai_generated: s.aiGenerated,
+      step_skill_slug: s.stepSkillSlug,
+    })),
+    paths: {
+      run_root: dir,
+      input: path.join(dir, "input"),
+      work: path.join(dir, "work"),
+      output: path.join(dir, "output"),
+      logs: path.join(dir, "logs"),
+    },
+  };
+  await writeJsonFile(path.join(dir, "input", "contract.json"), contract);
+  for (const att of task.attachments) {
+    if (att.kind === "file" || att.kind === "image") {
+      const dest = path.join(dir, "input", "attachments", path.basename(att.urlOrPath));
+      try {
+        await cp(att.urlOrPath, dest);
+      } catch {
+        /* missing attachment is non-fatal; contract still lists it */
+      }
+    }
+  }
+  for (const rel of task.contextFiles) {
+    const src = resolveInside(projectAssetsDir(ctx.home, task.projectSlug), rel);
+    if (!src.ok) continue;
+    const name = path.basename(rel);
+    try {
+      await cp(src.data, path.join(dir, "input", "context", name));
+      await cp(src.data, path.join(dir, "work", name));
+    } catch {
+      /* missing context file */
+    }
+  }
+  await ctx.index.upsert({
+    id: run.id,
+    type: "run",
+    slug: null,
+    title: task.title,
+    status: run.status,
+    projectSlug: task.projectSlug,
+    channelSlug: task.channelSlug,
+    assigneeKind: "agent",
+    assigneeSlug: agent.slug,
+    path: file,
+    updatedAt: now,
+    isDeleted: false,
+  });
+  const reset = {
+    ...task,
+    subtasks: task.subtasks.map((s) => ({
+      ...s,
+      stepStatus: "pending" as const,
+      stepStartedAt: null,
+      stepFinishedAt: null,
+      stepOutput: null,
+      percentComplete: null,
+    })),
+    updatedAt: now,
+  };
+  await writeJsonFile(taskPath(ctx.home, task.projectSlug, task.id), reset);
+  return ok(run);
+}
+
+export async function getRun(ctx: Ctx, runId: string): Promise<Result<Run>> {
+  const row = await ctx.index.get(runId);
+  if (!row || row.type !== "run") return err("not_found", `Run not found: ${runId}`);
+  return readJsonFile(row.path, runSchema);
+}
+
+export async function listRuns(ctx: Ctx, query: { task?: string; status?: string } = {}): Promise<Result<Run[]>> {
+  const rows = await ctx.index.list({ type: "run", status: query.status });
+  const out: Run[] = [];
+  for (const row of rows) {
+    const rec = await readJsonFile(row.path, runSchema);
+    if (rec.ok && (!query.task || rec.data.taskId === query.task)) out.push(rec.data);
+  }
+  return ok(out);
+}
+
+export async function listRunEvents(
+  ctx: Ctx,
+  runId: string,
+  opts: { since?: number } = {},
+): Promise<Result<unknown[]>> {
+  const loaded = await loadRun(ctx, runId);
+  if (!loaded.ok) return loaded;
+  const { readFile } = await import("node:fs/promises");
+  let raw = "";
+  try {
+    raw = await readFile(path.join(path.dirname(loaded.data.file), "events.jsonl"), "utf8");
+  } catch {
+    return ok([]);
+  }
+  const lines = raw
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((l) => {
+      try {
+        return JSON.parse(l) as unknown;
+      } catch {
+        return l;
+      }
+    });
+  const since = opts.since ?? 0;
+  return ok(lines.slice(since));
+}
+
+export async function retryRun(
+  ctx: Ctx,
+  runId: string,
+  opts: { fromStep?: string } = {},
+): Promise<Result<Run>> {
+  const loaded = await loadRun(ctx, runId);
+  if (!loaded.ok) return loaded;
+  return startRun(ctx, loaded.data.run.taskId, {
+    fromStep: opts.fromStep,
+    analyzePrior: Boolean(opts.fromStep),
+    priorFailedRunId: loaded.data.run.id,
+  });
+}
+
+export async function cancelRun(ctx: Ctx, runId: string, reason?: string): Promise<Result<Run>> {
+  const current = await getRun(ctx, runId);
+  if (!current.ok) return current;
+  const now = nowIso();
+  const next: Run = {
+    ...current.data,
+    status: "cancelled",
+    cancelRequestedAt: now,
+    cancelReason: reason ?? null,
+    finishedAt: now,
+    updatedAt: now,
+  };
+  const row = await ctx.index.get(runId);
+  if (!row) return err("not_found", "Run index row missing");
+  await writeJsonFile(row.path, next);
+  await ctx.index.upsert({ ...row, status: next.status, updatedAt: now });
+  const task = await getTask(ctx, next.taskId);
+  if (task.ok) {
+    await fanOutNotice(ctx, {
+      kind: "run_failed",
+      title: `Run cancelled: ${task.data.title}`,
+      channelSlug: task.data.channelSlug,
+      taskId: task.data.id,
+      runId: next.id,
+    });
+  }
+  return ok(next);
+}

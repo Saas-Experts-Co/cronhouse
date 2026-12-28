@@ -1,0 +1,251 @@
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import type { Ctx } from "../context.js";
+import { newId } from "../ids.js";
+import { appendJsonl, ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
+import { chatDir } from "../paths.js";
+import { err, ok, type Result } from "../result.js";
+import { chatSessionSchema, type ChatSession } from "../schemas/chat.js";
+import { nowIso } from "../time.js";
+import { adapterFor, extractAdapterError, isRetryableAdapterError, runAdapterTurn } from "../adapters/index.js";
+import { writeMcpWorkspace } from "../adapters/mcp-launch.js";
+
+export type ChatMessage = {
+  role: "user" | "assistant";
+  body: string;
+  createdAt: string;
+};
+
+export async function startChat(
+  ctx: Ctx,
+  input: {
+    title?: string;
+    agent?: string;
+    runtime?: "codex" | "claude";
+    model?: string;
+    task?: string;
+    run?: string;
+    proposal?: string;
+    skill?: string;
+    agentSlug?: string;
+    plan?: boolean;
+  } = {},
+): Promise<Result<ChatSession>> {
+  const now = nowIso();
+  const runtime = input.runtime ?? "codex";
+  const session: ChatSession = {
+    id: newId(),
+    title: input.title ?? null,
+    mode: input.plan ? "plan" : "agent",
+    userSlug: null,
+    agentSlug: input.agent ?? input.agentSlug ?? null,
+    runtime,
+    model: input.model ?? (runtime === "codex" ? "gpt-5.6-luna" : null),
+    nativeSessionId: null,
+    scope: {
+      taskId: input.task ?? null,
+      runId: input.run ?? null,
+      proposalId: input.proposal ?? null,
+      agentSlug: input.agentSlug ?? null,
+      skillSlug: input.skill ?? null,
+    },
+    pendingAgentProposal: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const parsed = chatSessionSchema.safeParse(session);
+  if (!parsed.success) return err("invalid_object", parsed.error.message);
+  const dir = chatDir(ctx.home, parsed.data.id);
+  await ensureDir(dir);
+  await ensureDir(path.join(dir, "work"));
+  await ensureDir(path.join(dir, "logs"));
+  const file = path.join(dir, "session.json");
+  await writeJsonFile(file, parsed.data);
+  await ctx.index.upsert({
+    id: parsed.data.id,
+    type: "chat",
+    slug: null,
+    title: parsed.data.title ?? "chat",
+    status: parsed.data.mode,
+    projectSlug: null,
+    channelSlug: null,
+    assigneeKind: parsed.data.agentSlug ? "agent" : "none",
+    assigneeSlug: parsed.data.agentSlug,
+    path: file,
+    updatedAt: now,
+    isDeleted: false,
+  });
+  return ok(parsed.data);
+}
+
+export async function getChat(ctx: Ctx, id: string): Promise<Result<ChatSession>> {
+  const row = await ctx.index.get(id);
+  if (!row || row.type !== "chat") return err("not_found", `Chat not found: ${id}`);
+  return readJsonFile(row.path, chatSessionSchema);
+}
+
+export async function listChats(ctx: Ctx): Promise<Result<ChatSession[]>> {
+  const rows = await ctx.index.list({ type: "chat" });
+  const out: ChatSession[] = [];
+  for (const row of rows) {
+    const rec = await readJsonFile(row.path, chatSessionSchema);
+    if (rec.ok) out.push(rec.data);
+  }
+  return ok(out);
+}
+
+function chatPrompt(session: ChatSession, message: string): string {
+  const lines = [
+    session.mode === "plan"
+      ? "Plan mode. Help gather requirements. Do not create, update, or delete tasks, skills, or agents. If asked to add a task, reply with draft JSON only."
+      : "Agent mode. Cronhouse tools are bound. When the person asks to add a task, call tasks_create with that exact title. Do not assign an agent. Do not set a repeating schedule. New tasks are unassigned, unscheduled, and aiGenerated. If there is a single non-default project, create the task there.",
+    session.scope.runId ? `This session is scoped to run ${session.scope.runId}. Discuss it. Do not mark the task done.` : "",
+    session.scope.taskId ? `Scoped task: ${session.scope.taskId}.` : "",
+    session.agentSlug ? `Bound agent: ${session.agentSlug}. Agent file writes wait for chat apply.` : "",
+    "",
+    "Person:",
+    message,
+  ];
+  return lines.filter((l) => l !== "").join("\n");
+}
+
+export async function sendChat(
+  ctx: Ctx,
+  id: string,
+  message: string,
+): Promise<Result<{ reply: string }>> {
+  const session = await getChat(ctx, id);
+  if (!session.ok) return session;
+  const dir = chatDir(ctx.home, session.data.id);
+  await ensureDir(path.join(dir, "work"));
+  await ensureDir(path.join(dir, "logs"));
+  await appendJsonl(path.join(dir, "messages.jsonl"), {
+    role: "user",
+    body: message,
+    createdAt: nowIso(),
+  } satisfies ChatMessage);
+
+  const spec = adapterFor(session.data.runtime ?? "codex");
+  const lastMessagePath = path.join(dir, "logs", `last-message-${Date.now()}.txt`);
+  const env: Record<string, string> = {
+    CRONHOUSE_HOME: ctx.home,
+    CRONHOUSE_CHAT_ID: session.data.id,
+    CRONHOUSE_CHAT_MODE: session.data.mode,
+  };
+  if (process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin) {
+    env.CRONHOUSE_TVAULT_BIN = process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin;
+  }
+  await writeMcpWorkspace(path.join(dir, "work"), env);
+  let turn = await runAdapterTurn(
+    spec,
+    {
+      cwd: path.join(dir, "work"),
+      model: session.data.model,
+      prompt: chatPrompt(session.data, message),
+      resumeSessionId: session.data.nativeSessionId,
+      lastMessagePath,
+    },
+    path.join(dir, "logs"),
+  );
+  const adapterErr = extractAdapterError(turn.stdout) ?? extractAdapterError(turn.stderr);
+  if (adapterErr && isRetryableAdapterError(adapterErr)) {
+    await new Promise((r) => setTimeout(r, 20_000));
+    turn = await runAdapterTurn(
+      spec,
+      {
+        cwd: path.join(dir, "work"),
+        model: session.data.model,
+        prompt: chatPrompt(session.data, message),
+        resumeSessionId: session.data.nativeSessionId ?? turn.sessionId,
+        lastMessagePath,
+      },
+      path.join(dir, "logs"),
+    );
+  }
+  const reply =
+    turn.lastMessage.trim() ||
+    (turn.result?.message ?? "").trim() ||
+    (session.data.mode === "plan"
+      ? "Plan mode: I can help gather requirements. I will not write tasks, skills, or agents until you leave plan mode."
+      : turn.stdout.trim().slice(0, 4000) || "No reply from the runtime.");
+
+  if (turn.sessionId) {
+    const next = { ...session.data, nativeSessionId: turn.sessionId, updatedAt: nowIso() };
+    const row = await ctx.index.get(id);
+    if (row) await writeJsonFile(row.path, next);
+  }
+
+  await appendJsonl(path.join(dir, "messages.jsonl"), {
+    role: "assistant",
+    body: reply,
+    createdAt: nowIso(),
+  } satisfies ChatMessage);
+
+  return ok({ reply });
+}
+
+export async function chatHistory(ctx: Ctx, id: string): Promise<Result<ChatMessage[]>> {
+  const session = await getChat(ctx, id);
+  if (!session.ok) return session;
+  let raw = "";
+  try {
+    raw = await readFile(path.join(chatDir(ctx.home, session.data.id), "messages.jsonl"), "utf8");
+  } catch {
+    return ok([]);
+  }
+  const out: ChatMessage[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line) as ChatMessage);
+    } catch {
+      /* skip */
+    }
+  }
+  return ok(out);
+}
+
+export async function proposeAgentEdit(
+  ctx: Ctx,
+  id: string,
+  patch: { personality?: string; instructions?: string },
+): Promise<Result<ChatSession>> {
+  const session = await getChat(ctx, id);
+  if (!session.ok) return session;
+  const next = {
+    ...session.data,
+    pendingAgentProposal: patch,
+    updatedAt: nowIso(),
+  };
+  const row = await ctx.index.get(id);
+  if (!row) return err("not_found", `Chat not found: ${id}`);
+  await writeJsonFile(row.path, next);
+  return ok(next);
+}
+
+export async function applyChat(ctx: Ctx, id: string): Promise<Result<{ applied: boolean }>> {
+  const session = await getChat(ctx, id);
+  if (!session.ok) return session;
+  if (!session.data.pendingAgentProposal) return ok({ applied: false });
+  const patch = session.data.pendingAgentProposal as { personality?: string; instructions?: string };
+  const slug = session.data.agentSlug ?? session.data.scope.agentSlug;
+  if (slug) {
+    const { updateAgent } = await import("../objects/agents.js");
+    const updated = await updateAgent(ctx, slug, patch);
+    if (!updated.ok) return updated;
+  }
+  const next = { ...session.data, pendingAgentProposal: null, updatedAt: nowIso() };
+  const row = await ctx.index.get(id);
+  if (row) await writeJsonFile(row.path, next);
+  return ok({ applied: true });
+}
+
+export async function recoverOrphanChats(ctx: Ctx): Promise<void> {
+  let names: string[] = [];
+  try {
+    names = await readdir(path.join(ctx.home, "chats"));
+  } catch {
+    return;
+  }
+  void names;
+}

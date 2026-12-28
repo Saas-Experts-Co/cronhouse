@@ -1,0 +1,18 @@
+{
+  "name": "cronhouse-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.1",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter @cronhouse/core --filter @cronhouse/cli --filter cronhouse build",
+    "test": "pnpm --filter @cronhouse/core test && pnpm --filter @cronhouse/core build && pnpm --filter @cronhouse/cli test",
+    "typecheck": "pnpm --filter @cronhouse/core build && pnpm --filter @cronhouse/cli build && pnpm -r --filter @cronhouse/core --filter @cronhouse/cli --filter cronhouse typecheck",
+    "cronhouse": "node packages/cronhouse/dist/bin.js"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["better-sqlite3", "esbuild"]
+  }
+}

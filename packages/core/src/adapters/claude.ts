@@ -1,0 +1,19 @@
+import type { AdapterSpec, AdapterStart } from "./types.js";
+
+export function claudeBin(): string {
+  return process.env.CRONHOUSE_CLAUDE_BIN || "claude";
+}
+
+export function claudeSpec(): AdapterSpec {
+  return {
+    runtime: "claude",
+    bin: claudeBin(),
+    sessionEnvKey: "CLAUDE_CONFIG_DIR",
+    argv(opts: AdapterStart) {
+      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (opts.model) args.push("--model", opts.model);
+      if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
+      return args;
+    },
+  };
+}

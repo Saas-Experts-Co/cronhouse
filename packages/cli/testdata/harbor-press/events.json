@@ -1,0 +1,22 @@
+[
+  {
+    "id": "EVT-1",
+    "title": "Spring subscriber salon",
+    "registrationUrl": "https://harbor.example/events/salon"
+  },
+  {
+    "id": "EVT-2",
+    "title": "Printer open house",
+    "registrationUrl": null
+  },
+  {
+    "id": "EVT-3",
+    "title": "Copy desk office hours",
+    "registrationUrl": "https://harbor.example/events/office-hours"
+  },
+  {
+    "id": "EVT-4",
+    "title": "Unlisted warehouse tour",
+    "registrationUrl": ""
+  }
+]

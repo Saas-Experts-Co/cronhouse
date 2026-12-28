@@ -1,0 +1,45 @@
+import { defineCommand, runMain } from "citty";
+import { homeArg, jsonArg } from "./args.js";
+import { chat, notification, proposal, report, run as runCmd } from "./commands/attention.js";
+import { config, doctor, indexCmd, init } from "./commands/home.js";
+import { secret, user } from "./commands/identity.js";
+import { asset, channel, project, tag } from "./commands/org.js";
+import { daemon, runWorker, runtime, schedule } from "./commands/system.js";
+import { agent, skill, task } from "./commands/work.js";
+
+export const main = defineCommand({
+  meta: {
+    name: "cronhouse",
+    version: "0.1.0",
+    description: "File-first task runtime",
+  },
+  args: { home: homeArg, json: jsonArg },
+  subCommands: {
+    init,
+    doctor,
+    config,
+    index: indexCmd,
+    user,
+    secret,
+    channel,
+    tag,
+    project,
+    asset,
+    agent,
+    skill,
+    task,
+    run: runCmd,
+    proposal,
+    report,
+    notification,
+    chat,
+    runtime,
+    schedule,
+    daemon,
+    "run-worker": runWorker,
+  },
+});
+
+export function run(argv?: string[]): Promise<void> {
+  return runMain(main, { rawArgs: argv }) as Promise<void>;
+}

@@ -45,35 +45,45 @@ Cronhouse keeps its records as files in your cronhouse home. SQLite indexes them
 
 ## Quickstart
 
-Use Node.js 20.11 or newer and pnpm 10. The example uses Codex to review a sample inventory and pauses before reporting the approved items.
+Use Node.js 20.11 or newer. The example uses Codex to review a sample inventory and pauses before reporting the approved items.
 
-### Set up cronhouse
-
-Install the dependencies and initialize a cronhouse home from this checkout.
+### Install cronhouse
 
 ```sh
-pnpm install
-pnpm build
-pnpm cronhouse init
-pnpm cronhouse doctor --json
+npm install -g cronhouse
+crh init
+crh doctor --json
 ```
 
-The home defaults to `~/.cronhouse` on Unix and `%USERPROFILE%\.cronhouse` on Windows. Use `--home` or set `CRONHOUSE_HOME` to put it elsewhere. The examples below use `pnpm cronhouse` from the checkout. If you have `cronhouse` on your PATH, you can run it directly.
+`pnpm add -g cronhouse` works the same way. After install, `crh` is on your PATH. `cronhouse` is the same command.
+
+The home defaults to `~/.cronhouse` on Unix and `%USERPROFILE%\.cronhouse` on Windows. Use `--home` or set `CRONHOUSE_HOME` to put it elsewhere.
 
 ### Create an agent and load the sample inventory
 
 Install the runtime you want to use. The first command signs in to Codex. For Claude Code, use its native sign-in and set `--runtime claude` when you create the agent.
 
+Save this inventory as `stock.csv`.
+
+```csv
+sku,title,on_hand,reorder
+SKU-104,Harbor tote,3,10
+SKU-110,Desk blotter,8,8
+SKU-221,Press kit folder,0,5
+SKU-301,Subscriber pin,40,12
+SKU-410,Archive box,18,6
+```
+
 ```sh
-pnpm cronhouse runtime login codex
-pnpm cronhouse agent create --name "Stock reviewer" --slug stock-reviewer --runtime codex
-pnpm cronhouse channel create --slug operations --label Operations
-pnpm cronhouse asset put default stock.csv --file packages/cli/testdata/harbor-press/stock.csv
+crh runtime login codex
+crh agent create --name "Stock reviewer" --slug stock-reviewer --runtime codex
+crh channel create --slug operations --label Operations
+crh asset put default stock.csv --file stock.csv
 ```
 
 ### Create and run the task
 
-Save this task as `stock-check.json` at the root of the checkout. It uses the sample inventory you just loaded.
+Save this task as `stock-check.json`. It uses the sample inventory you just loaded.
 
 ```json
 {
@@ -90,9 +100,9 @@ Save this task as `stock-check.json` at the root of the checkout. It uses the sa
 Create the task, find its ID, and start a foreground run.
 
 ```sh
-pnpm cronhouse task create --file stock-check.json --channel operations --assign-agent stock-reviewer
-pnpm cronhouse task list --channel operations
-pnpm cronhouse task run <task-id>
+crh task create --file stock-check.json --channel operations --assign-agent stock-reviewer
+crh task list --channel operations
+crh task run <task-id>
 ```
 
 ### Review the proposal and read the report
@@ -100,29 +110,29 @@ pnpm cronhouse task run <task-id>
 When the run pauses, use the run ID from `task run` to find the proposal. Read it before approving. Approval records your decision, and `run-worker` continues the foreground run using that decision.
 
 ```sh
-pnpm cronhouse proposal list --run <run-id> --status open
-pnpm cronhouse proposal get <proposal-id> --json
-pnpm cronhouse proposal approve <proposal-id>
-pnpm cronhouse run-worker --run-id <run-id>
-pnpm cronhouse report list --run <run-id>
-pnpm cronhouse report get <report-id> --json
+crh proposal list --run <run-id> --status open
+crh proposal get <proposal-id> --json
+crh proposal approve <proposal-id>
+crh run-worker --run-id <run-id>
+crh report list --run <run-id>
+crh report get <report-id> --json
 ```
 
 Proposal review pauses the cronhouse workflow. The agent subprocess still runs with its configured permissions, so use task inputs and skills you trust.
 
 ## Schedule the same work
 
-Start the daemon in a separate terminal to try background scheduling from the checkout. For ongoing use, `daemon install` registers it with the OS. Make `cronhouse` available on the scheduler's PATH before installing.
+Start the daemon in a separate terminal to try background scheduling. For ongoing use, `daemon install` registers it with the OS. `crh` or `cronhouse` must already be on the scheduler's PATH.
 
 ```sh
-pnpm cronhouse daemon start --foreground
+crh daemon start --foreground
 ```
 
 Create a task that runs every Monday at 9 a.m. Eastern time. Use the same review steps when a scheduled run pauses.
 
 ```sh
-pnpm cronhouse task create --file stock-check.json --channel operations --assign-agent stock-reviewer --cron "0 9 * * 1" --tz America/New_York
-pnpm cronhouse daemon status --json
+crh task create --file stock-check.json --channel operations --assign-agent stock-reviewer --cron "0 9 * * 1" --tz America/New_York
+crh daemon status --json
 ```
 
 ## Commands you'll use often
@@ -131,25 +141,30 @@ Replace placeholders such as `<task-id>` with the IDs shown by the matching list
 
 | To do this | Run |
 | --- | --- |
-| Find recurring tasks | `pnpm cronhouse task list --recurring` |
-| Read the full task brief | `pnpm cronhouse task get <task-id> --json` |
-| Pause or resume a schedule | `pnpm cronhouse task update <task-id> --pause-repeat` or `--resume-repeat` |
-| Find a task's runs | `pnpm cronhouse run list --task <task-id>` |
-| Inspect run activity | `pnpm cronhouse run events <run-id> --json` |
-| Cancel a run | `pnpm cronhouse run cancel <run-id>` |
-| Inspect a channel's stages and notification rules | `pnpm cronhouse channel get operations --json` |
-| Find decisions waiting for review | `pnpm cronhouse proposal list --status open` |
-| See what needs attention | `pnpm cronhouse notification list --unread` |
-| Send a proposal back for changes | `pnpm cronhouse proposal redo <proposal-id> --instructions "Include the stock count for each SKU"` |
-| Reject a proposal and stop the run | `pnpm cronhouse proposal reject <proposal-id> --reason "Inventory needs a recount"` |
+| Find recurring tasks | `crh task list --recurring` |
+| Read the full task brief | `crh task get <task-id> --json` |
+| Pause or resume a schedule | `crh task update <task-id> --pause-repeat` or `--resume-repeat` |
+| Find a task's runs | `crh run list --task <task-id>` |
+| Inspect run activity | `crh run events <run-id> --json` |
+| Cancel a run | `crh run cancel <run-id>` |
+| Inspect a channel's stages and notification rules | `crh channel get operations --json` |
+| Find decisions waiting for review | `crh proposal list --status open` |
+| See what needs attention | `crh notification list --unread` |
+| Send a proposal back for changes | `crh proposal redo <proposal-id> --instructions "Include the stock count for each SKU"` |
+| Reject a proposal and stop the run | `crh proposal reject <proposal-id> --reason "Inventory needs a recount"` |
 
-Run `pnpm cronhouse --help` for the full command list or add `--help` to a command such as `task create`. Use `--json` for full records and script output.
+Run `crh --help` for the full command list or add `--help` to a command such as `task create`. Use `--json` for full records and script output. `cronhouse` accepts the same commands.
 
 ## Development
 
 The CLI uses [`@cronhouse/core`](packages/core) for storage and execution. The [`cronhouse` package](packages/cronhouse) exposes both the executable and the core API.
 
+From this checkout, use pnpm 10 and Node.js 20.11 or newer. `pnpm crh` runs the local CLI without a global install. `pnpm cronhouse` is the same.
+
 ```sh
+pnpm install
+pnpm build
+pnpm crh --help
 pnpm typecheck
 pnpm test
 ```

@@ -9,7 +9,7 @@ pnpm typecheck
 pnpm build
 ```
 
-Use pnpm. Node 20+.
+Use pnpm. Node 20+. After `pnpm build`, `pnpm crh` runs the local CLI. `pnpm cronhouse` is the same. Users install with `npm install -g cronhouse` and run `crh` (or `cronhouse`).
 
 ## Rules
 

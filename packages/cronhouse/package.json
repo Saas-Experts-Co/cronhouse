@@ -8,7 +8,8 @@
     "node": ">=20.11.0"
   },
   "bin": {
-    "cronhouse": "./dist/bin.js"
+    "cronhouse": "./dist/bin.js",
+    "crh": "./dist/bin.js"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

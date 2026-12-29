@@ -10,7 +10,8 @@
     "build": "pnpm -r --filter @cronhouse/core --filter @cronhouse/cli --filter cronhouse build",
     "test": "pnpm --filter @cronhouse/core test && pnpm --filter @cronhouse/core build && pnpm --filter @cronhouse/cli test",
     "typecheck": "pnpm --filter @cronhouse/core build && pnpm --filter @cronhouse/cli build && pnpm -r --filter @cronhouse/core --filter @cronhouse/cli --filter cronhouse typecheck",
-    "cronhouse": "node scripts/cronhouse.mjs"
+    "cronhouse": "node scripts/cronhouse.mjs",
+    "crh": "node scripts/cronhouse.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": ["better-sqlite3", "esbuild"]

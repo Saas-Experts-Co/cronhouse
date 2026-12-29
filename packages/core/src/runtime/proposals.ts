@@ -8,9 +8,17 @@ import { nowIso } from "../time.js";
 import { getTask } from "../objects/tasks.js";
 import { taskPath } from "../paths.js";
 import { fanOutNotice } from "./notices.js";
+import {
+  collapseChoiceSetPayload,
+  extractFollowOnSteps,
+  normalizeChoiceSetSelections,
+  validateChoiceSetSelections,
+  type ChoiceSetSelections,
+} from "./choice-set.js";
+import { materializeFollowOnSteps } from "./follow-on.js";
 import { decideProposalAnswer, isApprovedStatus } from "./proposal-flow.js";
 import { sanitizeProposalHtml } from "./sanitize-html.js";
-import { hasInflightRun, loadRun, persistRun, runRootFromFile } from "./store.js";
+import { loadRun, persistRun, runRootFromFile } from "./store.js";
 
 function sanitizePayload(payload: Record<string, unknown>): Record<string, unknown> {
   const next = { ...payload };
@@ -174,6 +182,37 @@ export async function editProposal(
   return writeProposal(ctx, { ...current.data, payload: sanitizePayload(payload) });
 }
 
+async function markProposalStepDone(ctx: Ctx, taskId: string, stepId: string): Promise<void> {
+  const task = await getTask(ctx, taskId);
+  if (!task.ok) return;
+  const now = nowIso();
+  const next = {
+    ...task.data,
+    status: "in_progress" as const,
+    subtasks: task.data.subtasks.map((s) =>
+      s.id === stepId
+        ? { ...s, stepStatus: "done" as const, status: "done" as const, stepFinishedAt: now, percentComplete: 100 }
+        : s,
+    ),
+    updatedAt: now,
+  };
+  await writeJsonFile(taskPath(ctx.home, next.projectSlug, next.id), next);
+  await ctx.index.upsert({
+    id: next.id,
+    type: "task",
+    slug: null,
+    title: next.title,
+    status: next.status,
+    projectSlug: next.projectSlug,
+    channelSlug: next.channelSlug,
+    assigneeKind: next.assignedAgentSlug ? "agent" : next.assignedToUserSlug ? "user" : "none",
+    assigneeSlug: next.assignedAgentSlug || next.assignedToUserSlug,
+    path: taskPath(ctx.home, next.projectSlug, next.id),
+    updatedAt: now,
+    isDeleted: next.isDeleted,
+  });
+}
+
 async function resolveProposal(
   ctx: Ctx,
   id: string,
@@ -195,9 +234,16 @@ async function resolveProposal(
   if (!next.ok) return next;
   const loaded = await loadRun(ctx, next.data.runId);
   if (!loaded.ok) return next;
+  if (isApprovedStatus(status)) {
+    await markProposalStepDone(ctx, next.data.taskId, next.data.stepId);
+  }
   const task = await getTask(ctx, next.data.taskId);
   const following = task.ok
-    ? task.data.subtasks.some((s) => s.stepOrdinal > (task.data.subtasks.find((x) => x.id === next.data.stepId)?.stepOrdinal ?? 0) && s.stepStatus !== "done")
+    ? task.data.subtasks.some(
+        (s) =>
+          s.stepOrdinal > (task.data.subtasks.find((x) => x.id === next.data.stepId)?.stepOrdinal ?? 0) &&
+          s.stepStatus !== "done",
+      )
     : false;
   const action = decideProposalAnswer({
     status: status as "approved" | "edited_then_approved" | "rejected" | "redo_requested",
@@ -216,20 +262,91 @@ async function resolveProposal(
       loaded.data.file,
     );
   } else if (isApprovedStatus(status) || status === "redo_requested") {
-    await persistRun(ctx, { ...loaded.data.run, status: "running" }, loaded.data.file);
+    await persistRun(
+      ctx,
+      { ...loaded.data.run, status: "running", resumeRequestedAt: now },
+      loaded.data.file,
+    );
   }
-  void hasInflightRun;
   return next;
 }
 
 export async function approveProposal(
   ctx: Ctx,
   id: string,
-  input: { choice?: string[]; form?: Record<string, unknown>; edited?: boolean } = {},
+  input: {
+    choice?: string[];
+    selectedChoiceId?: string;
+    selectedChoiceIds?: ChoiceSetSelections;
+    form?: Record<string, unknown>;
+    edited?: boolean;
+    editedPayload?: Record<string, unknown>;
+  } = {},
 ): Promise<Result<Proposal>> {
-  return resolveProposal(ctx, id, input.edited ? "edited_then_approved" : "approved", {
-    resolutionPayload: input.form ?? (input.choice ? { choice: input.choice } : null),
+  const current = await getProposal(ctx, id);
+  if (!current.ok) return current;
+  if (current.data.status !== "open" && current.data.status !== "redo_requested") {
+    return err("conflict", "Proposal is already resolved");
+  }
+  const status = input.edited ? "edited_then_approved" : "approved";
+  const offer = input.editedPayload ?? current.data.payload;
+  let resolutionPayload: unknown = input.form
+    ? { answers: input.form }
+    : input.choice
+      ? { choice: input.choice }
+      : input.editedPayload ?? null;
+  let selections: ChoiceSetSelections | null = null;
+  let collapsed: Record<string, unknown> | null = null;
+
+  if (current.data.kind === "choice_set") {
+    const fromList =
+      input.selectedChoiceIds ??
+      (input.choice && input.choice.length > 1
+        ? { default: input.choice }
+        : input.choice && input.choice.length === 1
+          ? { default: input.choice[0]! }
+          : null);
+    selections = normalizeChoiceSetSelections(
+      offer,
+      fromList,
+      input.selectedChoiceId ?? (input.choice?.length === 1 ? input.choice[0] : null),
+    );
+    const selectionError = validateChoiceSetSelections(offer, selections);
+    if (selectionError) return err("invalid_object", selectionError);
+    collapsed = collapseChoiceSetPayload(offer, selections);
+    resolutionPayload = collapsed;
+  } else if (current.data.kind === "html_form" && input.form) {
+    resolutionPayload = { answers: input.form };
+  }
+
+  const resolved = await resolveProposal(ctx, id, status, { resolutionPayload });
+  if (!resolved.ok) return resolved;
+  const steps = extractFollowOnSteps(
+    current.data.kind,
+    offer,
+    input.selectedChoiceId ?? null,
+    selections,
+  );
+  await materializeFollowOnSteps(ctx, {
+    taskId: current.data.taskId,
+    runId: current.data.runId,
+    afterStepId: current.data.stepId,
+    proposalId: current.data.id,
+    steps,
   });
+  const { applyAmendmentHints, deriveAmendmentHints } = await import("./amendments.js");
+  const hints = deriveAmendmentHints(resolutionPayload ?? offer, current.data.proposedEffects);
+  const afterTask = await getTask(ctx, current.data.taskId);
+  if (afterTask.ok) {
+    const now = nowIso();
+    const patched = applyAmendmentHints(afterTask.data.subtasks, current.data.stepId, hints, current.data.id, now);
+    await writeJsonFile(taskPath(ctx.home, afterTask.data.projectSlug, afterTask.data.id), {
+      ...afterTask.data,
+      subtasks: patched,
+      updatedAt: now,
+    });
+  }
+  return resolved;
 }
 
 export async function rejectProposal(ctx: Ctx, id: string, reason?: string): Promise<Result<Proposal>> {
@@ -249,6 +366,34 @@ export async function withdrawProposal(ctx: Ctx, id: string, reason: string): Pr
     redoInstructions: reason,
     resolvedAt: nowIso(),
   });
+}
+
+export async function splitProposalToTask(
+  ctx: Ctx,
+  id: string,
+  input: { title?: string; project?: string } = {},
+): Promise<Result<{ taskId: string; proposalId: string }>> {
+  const current = await getProposal(ctx, id);
+  if (!current.ok) return current;
+  const parent = await getTask(ctx, current.data.taskId);
+  if (!parent.ok) return parent;
+  const { createTask } = await import("../objects/tasks.js");
+  const body =
+    typeof current.data.payload.html === "string"
+      ? String(current.data.payload.html)
+      : JSON.stringify(current.data.payload, null, 2);
+  const created = await createTask(ctx, {
+    title: input.title?.trim() || current.data.prompt.slice(0, 120) || "Split proposal",
+    project: input.project ?? parent.data.projectSlug,
+    body: {
+      description: `${current.data.prompt}\n\n${body}`.slice(0, 20_000),
+      channelSlug: parent.data.channelSlug,
+      tagSlugs: parent.data.tagSlugs,
+      aiGenerated: true,
+    },
+  });
+  if (!created.ok) return created;
+  return ok({ taskId: created.data.id, proposalId: current.data.id });
 }
 
 export async function regenerateProposal(

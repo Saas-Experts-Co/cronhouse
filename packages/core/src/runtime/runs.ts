@@ -1,4 +1,4 @@
-import { cp } from "node:fs/promises";
+import { cp, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Ctx } from "../context.js";
 import { newId } from "../ids.js";
@@ -40,6 +40,8 @@ export async function startRun(
   const model = resolveModel({ invocationModel: opts.model, task, agent });
   const now = nowIso();
   const id = newId();
+  const fromStep = opts.fromStep ?? null;
+  const fromOrdinal = fromStep ? (task.subtasks.find((s) => s.id === fromStep)?.stepOrdinal ?? 0) : 0;
   const dir = runDir(ctx.home, task.projectSlug, task.id, id);
   await ensureDir(path.join(dir, "input", "attachments"));
   await ensureDir(path.join(dir, "input", "context"));
@@ -58,12 +60,12 @@ export async function startRun(
   const run: Run = {
     id,
     taskId: task.id,
-    status: "running",
+    status: task.subtasks.length ? "running" : "planning",
     runtime,
     connectionId: runtime,
     model,
     nativeSessionId: null,
-    currentStepId: task.subtasks[0]?.id ?? null,
+    currentStepId: fromStep ?? task.subtasks[0]?.id ?? null,
     startedAt: now,
     finishedAt: null,
     lastHeartbeatAt: now,
@@ -72,9 +74,12 @@ export async function startRun(
     cancelReason: null,
     failureKind: null,
     failureText: null,
+    failureAnalysis: null,
+    resumeRequestedAt: null,
     finalSummary: null,
     priorFailedRunId: opts.priorFailedRunId ?? null,
-    resumeFromStepId: opts.fromStep ?? null,
+    resumeFromStepId: fromStep,
+    analyzePrior: Boolean(opts.analyzePrior && fromStep),
     createdAt: now,
     updatedAt: now,
   };
@@ -145,14 +150,25 @@ export async function startRun(
   });
   const reset = {
     ...task,
-    subtasks: task.subtasks.map((s) => ({
-      ...s,
-      stepStatus: "pending" as const,
-      stepStartedAt: null,
-      stepFinishedAt: null,
-      stepOutput: null,
-      percentComplete: null,
-    })),
+    subtasks: task.subtasks.map((s) => {
+      if (fromOrdinal && s.stepOrdinal < fromOrdinal) {
+        return {
+          ...s,
+          stepStatus: "done" as const,
+          status: "done" as const,
+          stepFinishedAt: s.stepFinishedAt ?? now,
+          percentComplete: 100,
+        };
+      }
+      return {
+        ...s,
+        stepStatus: "pending" as const,
+        stepStartedAt: null,
+        stepFinishedAt: null,
+        stepOutput: null,
+        percentComplete: null,
+      };
+    }),
     updatedAt: now,
   };
   await writeJsonFile(taskPath(ctx.home, task.projectSlug, task.id), reset);
@@ -220,6 +236,17 @@ export async function retryRun(
 export async function cancelRun(ctx: Ctx, runId: string, reason?: string): Promise<Result<Run>> {
   const current = await getRun(ctx, runId);
   if (!current.ok) return current;
+  const row = await ctx.index.get(runId);
+  if (row) {
+    const { killPidTree } = await import("../adapters/spawn.js");
+    const pidFile = path.join(path.dirname(row.path), "logs", "adapter.pid");
+    try {
+      const pid = Number((await readFile(pidFile, "utf8")).trim());
+      if (Number.isFinite(pid) && pid > 0) killPidTree(pid);
+    } catch {
+      /* no adapter process */
+    }
+  }
   const now = nowIso();
   const next: Run = {
     ...current.data,
@@ -229,7 +256,6 @@ export async function cancelRun(ctx: Ctx, runId: string, reason?: string): Promi
     finishedAt: now,
     updatedAt: now,
   };
-  const row = await ctx.index.get(runId);
   if (!row) return err("not_found", "Run index row missing");
   await writeJsonFile(row.path, next);
   await ctx.index.upsert({ ...row, status: next.status, updatedAt: now });

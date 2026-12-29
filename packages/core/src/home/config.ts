@@ -33,6 +33,8 @@ const ALLOWED = new Set([
   "defaultRuntime",
   "vault.bin",
   "vault.workspaceDir",
+  "email.from",
+  "email.apiKey",
 ]);
 
 export async function setConfigKey(home: string, key: string, value: string): Promise<Result<InstallationConfig>> {
@@ -55,6 +57,10 @@ export async function setConfigKey(home: string, key: string, value: string): Pr
     next.vault.bin = value;
   } else if (key === "vault.workspaceDir") {
     next.vault.workspaceDir = value;
+  } else if (key === "email.from") {
+    next.email = { from: value, apiKey: next.email?.apiKey || "unset" };
+  } else if (key === "email.apiKey") {
+    next.email = { from: next.email?.from || "cronhouse@localhost", apiKey: value };
   }
   const parsed = installationConfigSchema.safeParse(next);
   if (!parsed.success) return err("invalid_config", parsed.error.message);

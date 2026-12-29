@@ -14,6 +14,7 @@ export type AdapterStart = {
   env?: Record<string, string | undefined>;
   lastMessagePath?: string;
   outputSchemaPath?: string;
+  mcpConfigPath?: string;
   mcp?: AdapterMcp;
 };
 

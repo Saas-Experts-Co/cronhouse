@@ -94,7 +94,7 @@ export async function listChats(ctx: Ctx): Promise<Result<ChatSession[]>> {
   return ok(out);
 }
 
-function chatPrompt(session: ChatSession, message: string): string {
+function chatPrompt(session: ChatSession, message: string, extras: string[] = []): string {
   const lines = [
     session.mode === "plan"
       ? "Plan mode. Help gather requirements. Do not create, update, or delete tasks, skills, or agents. If asked to add a task, reply with draft JSON only."
@@ -102,6 +102,7 @@ function chatPrompt(session: ChatSession, message: string): string {
     session.scope.runId ? `This session is scoped to run ${session.scope.runId}. Discuss it. Do not mark the task done.` : "",
     session.scope.taskId ? `Scoped task: ${session.scope.taskId}.` : "",
     session.agentSlug ? `Bound agent: ${session.agentSlug}. Agent file writes wait for chat apply.` : "",
+    ...extras,
     "",
     "Person:",
     message,
@@ -135,15 +136,37 @@ export async function sendChat(
   if (process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin) {
     env.CRONHOUSE_TVAULT_BIN = process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin;
   }
-  await writeMcpWorkspace(path.join(dir, "work"), env);
+  const extras: string[] = [];
+  if (session.data.scope.runId) {
+    env.CRONHOUSE_RUN_ID = session.data.scope.runId;
+    const row = await ctx.index.get(session.data.scope.runId);
+    if (row) env.CRONHOUSE_RUN_ROOT = path.dirname(row.path);
+    const { listRunTranscript } = await import("../runtime/transcript.js");
+    const transcript = await listRunTranscript(ctx, session.data.scope.runId);
+    if (transcript.ok) {
+      extras.push(
+        "Live run transcript (latest):",
+        transcript.data
+          .slice(-3)
+          .map((e) => `## ${e.source}\n${e.body.slice(-6_000)}`)
+          .join("\n\n"),
+      );
+    }
+  }
+  if (session.data.scope.taskId && !session.data.scope.runId) {
+    const { taskWriterOverlay } = await import("./task-writer.js");
+    extras.push(await taskWriterOverlay(ctx, session.data.scope.taskId));
+  }
+  const mcp = await writeMcpWorkspace(path.join(dir, "work"), env);
   let turn = await runAdapterTurn(
     spec,
     {
       cwd: path.join(dir, "work"),
       model: session.data.model,
-      prompt: chatPrompt(session.data, message),
+      prompt: chatPrompt(session.data, message, extras),
       resumeSessionId: session.data.nativeSessionId,
       lastMessagePath,
+      mcpConfigPath: mcp.mcpConfigPath,
     },
     path.join(dir, "logs"),
   );
@@ -155,9 +178,10 @@ export async function sendChat(
       {
         cwd: path.join(dir, "work"),
         model: session.data.model,
-        prompt: chatPrompt(session.data, message),
+        prompt: chatPrompt(session.data, message, extras),
         resumeSessionId: session.data.nativeSessionId ?? turn.sessionId,
         lastMessagePath,
+        mcpConfigPath: mcp.mcpConfigPath,
       },
       path.join(dir, "logs"),
     );
@@ -240,12 +264,35 @@ export async function applyChat(ctx: Ctx, id: string): Promise<Result<{ applied:
   return ok({ applied: true });
 }
 
-export async function recoverOrphanChats(ctx: Ctx): Promise<void> {
+export async function recoverOrphanChats(ctx: Ctx): Promise<number> {
   let names: string[] = [];
   try {
     names = await readdir(path.join(ctx.home, "chats"));
   } catch {
-    return;
+    return 0;
   }
-  void names;
+  let recovered = 0;
+  for (const name of names) {
+    const file = path.join(ctx.home, "chats", name, "session.json");
+    const rec = await readJsonFile(file, chatSessionSchema);
+    if (!rec.ok) continue;
+    const existing = await ctx.index.get(rec.data.id);
+    if (existing) continue;
+    await ctx.index.upsert({
+      id: rec.data.id,
+      type: "chat",
+      slug: null,
+      title: rec.data.title ?? "chat",
+      status: rec.data.mode,
+      projectSlug: null,
+      channelSlug: null,
+      assigneeKind: rec.data.agentSlug ? "agent" : "none",
+      assigneeSlug: rec.data.agentSlug,
+      path: file,
+      updatedAt: rec.data.updatedAt,
+      isDeleted: false,
+    });
+    recovered += 1;
+  }
+  return recovered;
 }

@@ -8,6 +8,13 @@ import { sanitizeProposalHtml } from "../runtime/sanitize-html.js";
 import { taskCompletionProblem } from "../schemas/result-block.js";
 import { nextFireAt } from "../schedule/next-fire.js";
 import { decideProposalAnswer } from "../runtime/proposal-flow.js";
+import {
+  collapseChoiceSetPayload,
+  extractFollowOnSteps,
+  validateChoiceSetSelections,
+} from "../runtime/choice-set.js";
+import { isEmailConfigured } from "../runtime/email.js";
+import { analyzeFailedRun, buildTemplatedFailureReport } from "../runtime/failure-analysis.js";
 import { coerceResultBlock, extractAdapterError, extractResultBlock, isRetryableAdapterError, textFromEvent } from "../adapters/spawn.js";
 import { resolveBin } from "../adapters/resolve-bin.js";
 import { writeMcpWorkspace } from "../adapters/mcp-launch.js";
@@ -85,7 +92,7 @@ test("agent-owned task can start a run directory", async () => {
   assert.equal(run.ok, true);
   if (!run.ok) return;
   assert.equal(run.data.model, "gpt-6-luna");
-  assert.equal(run.data.status, "running");
+  assert.equal(run.data.status, "planning");
 });
 
 test("sanitize proposal html", () => {
@@ -277,6 +284,297 @@ test("comments, assets, and proposals", async () => {
   assert.equal(String(proposal.data.payload.html).includes("script"), false);
   const approved = await api.proposals.approve(proposal.data.id);
   assert.equal(approved.ok && approved.data.status === "approved", true);
+});
+
+test("choice_set collapse, validate, and follow-on steps", () => {
+  const offer = {
+    groups: [
+      {
+        id: "queue",
+        label: "Queue",
+        choices: [
+          { id: "access", label: "Access", follow_on_steps: [{ label: "Report Access tickets" }] },
+          { id: "billing", label: "Billing", follow_on_steps: [{ label: "Report Billing tickets" }] },
+        ],
+      },
+    ],
+  };
+  assert.equal(validateChoiceSetSelections(offer, { queue: "access" }), null);
+  assert.ok(validateChoiceSetSelections(offer, {}));
+  const collapsed = collapseChoiceSetPayload(offer, { queue: "access" });
+  const groups = collapsed.groups as Array<{ choices: Array<{ id: string }> }>;
+  assert.equal(groups[0]?.choices.map((c) => c.id).join(), "access");
+  const steps = extractFollowOnSteps("choice_set", offer, null, { queue: "access" });
+  assert.deepEqual(steps.map((s) => s.label), ["Report Access tickets"]);
+});
+
+test("approving a choice_set inserts follow-on subtasks", async () => {
+  const agent = await api.agents.create({ name: "Chooser", slug: "chooser", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({
+    title: "Pick a queue",
+    assignAgent: "chooser",
+    body: {
+      subtasks: [
+        { title: "Propose a queue", outcomeKind: "proposal" },
+        { title: "Write the leftover report", outcomeKind: "report" },
+      ],
+    },
+  });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  const proposal = await api.proposals.create({
+    runId: run.data.id,
+    stepId: task.data.subtasks[0]?.id,
+    kind: "choice_set",
+    requestKey: "queue",
+    prompt: "Which queue?",
+    payload: {
+      choices: [
+        { id: "access", label: "Access", follow_on_steps: [{ label: "Report Access only" }] },
+        { id: "billing", label: "Billing", follow_on_steps: [{ label: "Report Billing only" }] },
+      ],
+    },
+  });
+  assert.equal(proposal.ok, true);
+  if (!proposal.ok) return;
+  const missing = await api.proposals.approve(proposal.data.id);
+  assert.equal(missing.ok, false);
+  const approved = await api.proposals.approve(proposal.data.id, { choice: ["access"] });
+  assert.equal(approved.ok, true);
+  const after = await api.tasks.get(task.data.id);
+  assert.equal(after.ok, true);
+  if (!after.ok) return;
+  assert.equal(after.data.subtasks.some((s) => s.title === "Report Access only"), true);
+  assert.equal(after.data.subtasks.some((s) => s.title === "Report Billing only"), false);
+});
+
+test("email is off until config or SMTP env is set", () => {
+  assert.equal(isEmailConfigured(api.ctx.config), false);
+});
+
+test("failed runs write an analysis report", async () => {
+  const agent = await api.agents.create({ name: "Breaker", slug: "breaker", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({ title: "This will fail", assignAgent: "breaker" });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  const failed = await api.runs.fail(run.data.id, { reason: "Missing the required brief", kind: "agent_fail" });
+  assert.equal(failed.ok, true);
+  const analyzed = await api.runs.get(run.data.id);
+  assert.equal(analyzed.ok, true);
+  if (!analyzed.ok) return;
+  assert.equal(analyzed.data.failureAnalysis?.status, "completed");
+  assert.ok(analyzed.data.failureAnalysis?.reportPath);
+  const templated = buildTemplatedFailureReport(analyzed.data, task.data);
+  assert.equal(templated.classification, "agent_reported_failure");
+  const again = await analyzeFailedRun(api.ctx, run.data.id);
+  assert.equal(again.ok && again.data.status === "completed", true);
+});
+
+test("init seeds house skills and native agent defs", async () => {
+  const skills = await api.skills.list({ enabled: true });
+  assert.equal(skills.ok, true);
+  if (!skills.ok) return;
+  const slugs = new Set(skills.data.map((s) => s.slug));
+  for (const slug of [
+    "cronhouse-task-failure-analyzer",
+    "cronhouse-task-manager",
+    "chat-session-to-task",
+    "skill-builder",
+    "agent-builder",
+    "task-writer",
+  ]) {
+    assert.equal(slugs.has(slug), true, slug);
+  }
+  const houseClaude = await readFile(path.join(home, "workspace", ".claude", "agents", "cronhouse.md"), "utf8");
+  assert.equal(houseClaude.includes("name: cronhouse"), true);
+});
+
+test("duplicate task copies subtasks with new ids", async () => {
+  const src = await api.tasks.create({
+    title: "Original catalog pass",
+    body: { subtasks: [{ title: "Review", outcomeKind: "proposal" }, { title: "Write", outcomeKind: "report" }] },
+  });
+  assert.equal(src.ok, true);
+  if (!src.ok) return;
+  const copy = await api.tasks.duplicate(src.data.id);
+  assert.equal(copy.ok, true);
+  if (!copy.ok) return;
+  assert.equal(copy.data.title.startsWith("Copy of "), true);
+  assert.notEqual(copy.data.id, src.data.id);
+  assert.equal(copy.data.subtasks.length, 2);
+  assert.notEqual(copy.data.subtasks[0]?.id, src.data.subtasks[0]?.id);
+});
+
+test("notices fan out when the task has no channel", async () => {
+  const agent = await api.agents.create({ name: "Herald", slug: "herald", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({ title: "No channel notice", assignAgent: "herald" });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  await api.runs.fail(run.data.id, { reason: "Stopped on purpose", kind: "agent_fail" });
+  const notices = await api.notifications.list({ kind: "run_failed" });
+  assert.equal(notices.ok, true);
+  if (!notices.ok) return;
+  assert.equal(notices.data.some((n) => n.taskId === task.data.id), true);
+});
+
+test("recoverOrphanChats indexes session files missing from the search index", async () => {
+  const chat = await api.chat.start({ title: "Orphan me" });
+  assert.equal(chat.ok, true);
+  if (!chat.ok) return;
+  await api.ctx.index.remove(chat.data.id);
+  const recovered = await api.chat.recoverOrphans();
+  assert.equal(recovered >= 1, true);
+  const listed = await api.chat.list();
+  assert.equal(listed.ok && listed.data.some((c) => c.id === chat.data.id), true);
+});
+
+test("proposal split creates a new task", async () => {
+  const agent = await api.agents.create({ name: "Splitter", slug: "splitter", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({ title: "Parent with a proposal", assignAgent: "splitter" });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  const proposal = await api.proposals.create({
+    runId: run.data.id,
+    kind: "markdown",
+    requestKey: "split-me",
+    prompt: "Follow up on leftover SKUs",
+    payload: { html: "<p>Do the leftover work</p>" },
+  });
+  assert.equal(proposal.ok, true);
+  if (!proposal.ok) return;
+  const split = await api.proposals.split(proposal.data.id);
+  assert.equal(split.ok, true);
+  if (!split.ok) return;
+  const created = await api.tasks.get(split.data.taskId);
+  assert.equal(created.ok && created.data.title.includes("Follow up"), true);
+});
+
+test("html_form follow_on_steps materialize", async () => {
+  const agent = await api.agents.create({ name: "Former", slug: "former", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({
+    title: "Form then write",
+    assignAgent: "former",
+    body: { subtasks: [{ title: "Ask", outcomeKind: "proposal" }, { title: "Write", outcomeKind: "report" }] },
+  });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  const proposal = await api.proposals.create({
+    runId: run.data.id,
+    stepId: task.data.subtasks[0]?.id,
+    kind: "html_form",
+    requestKey: "form",
+    prompt: "Approve the send",
+    payload: {
+      html: "<form><button type=\"submit\">Submit</button></form>",
+      follow_on_steps: [{ label: "Send the approved note" }],
+    },
+  });
+  assert.equal(proposal.ok, true);
+  if (!proposal.ok) return;
+  const approved = await api.proposals.approve(proposal.data.id, { form: { ok: "yes" } });
+  assert.equal(approved.ok, true);
+  const after = await api.tasks.get(task.data.id);
+  assert.equal(after.ok && after.data.subtasks.some((s) => s.title === "Send the approved note"), true);
+});
+
+test("planner materializes ordered steps", async () => {
+  const agent = await api.agents.create({ name: "Planner", slug: "planner", runtime: "codex", model: "gpt-6-luna" });
+  assert.equal(agent.ok, true);
+  const task = await api.tasks.create({ title: "Plan this work", assignAgent: "planner" });
+  assert.equal(task.ok, true);
+  if (!task.ok) return;
+  const run = await api.runs.start(task.data.id);
+  assert.equal(run.ok, true);
+  if (!run.ok) return;
+  const { materializeTaskStepPlan } = await import("../runtime/plan.js");
+  const planned = await materializeTaskStepPlan(api.ctx, {
+    runId: run.data.id,
+    taskId: task.data.id,
+    steps: [{ label: "Research" }, { label: "Write the note" }],
+  });
+  assert.equal(planned.ok, true);
+  if (!planned.ok) return;
+  assert.equal(planned.data.stepIds.length, 2);
+  const after = await api.tasks.get(task.data.id);
+  assert.equal(after.ok && after.data.subtasks.map((s) => s.title).join(","), "Research,Write the note");
+});
+
+test("amendment hints skip delete steps when count is zero", async () => {
+  const { applyAmendmentHints, deriveAmendmentHints } = await import("../runtime/amendments.js");
+  const hints = deriveAmendmentHints({}, [{ type: "delete_rows", count: 0 }]);
+  assert.equal(hints.skipStepTitlePatterns.length, 1);
+  const now = new Date().toISOString();
+  const patched = applyAmendmentHints(
+    [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        title: "Review",
+        description: null,
+        status: "done",
+        stepSkillSlug: null,
+        stepContext: { mode: "inherit" },
+        outcomeKind: "proposal",
+        outcomeDestination: "next_step",
+        aiGenerated: false,
+        createdByRunId: null,
+        stepOrdinal: 1,
+        stepStatus: "done",
+        stepStartedAt: null,
+        stepFinishedAt: now,
+        stepOutput: null,
+        percentComplete: 100,
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        title: "Delete leftover rows",
+        description: null,
+        status: "todo",
+        stepSkillSlug: null,
+        stepContext: { mode: "inherit" },
+        outcomeKind: "report",
+        outcomeDestination: "external_report",
+        aiGenerated: false,
+        createdByRunId: null,
+        stepOrdinal: 2,
+        stepStatus: "pending",
+        stepStartedAt: null,
+        stepFinishedAt: null,
+        stepOutput: null,
+        percentComplete: null,
+      },
+    ],
+    "11111111-1111-4111-8111-111111111111",
+    hints,
+    "33333333-3333-4333-8333-333333333333",
+    now,
+  );
+  assert.equal(patched[1]?.stepStatus, "skipped");
+});
+
+test("parse task draft from fenced json", async () => {
+  const { parseTaskDraft } = await import("../chat/suggest-task.js");
+  const draft = parseTaskDraft('```json\n{"schema_version":1,"title":"Write the note"}\n```');
+  assert.equal(draft?.title, "Write the note");
 });
 
 test("path safety rejects parent traversal", async () => {

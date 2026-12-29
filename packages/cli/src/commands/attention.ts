@@ -42,7 +42,7 @@ export const run = defineCommand({
       args: { home: homeArg, json: jsonArg, id: { type: "positional", required: true } },
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
-          printResult(await a.runs.events(String(args.id)), Boolean(args.json));
+          printResult(await a.runs.logs(String(args.id)), Boolean(args.json));
         });
       },
     }),
@@ -92,6 +92,15 @@ export const run = defineCommand({
         });
       },
     }),
+    "analyze-failure": defineCommand({
+      meta: { name: "analyze-failure" },
+      args: { home: homeArg, json: jsonArg, id: { type: "positional", required: true } },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.runs.analyzeFailure(String(args.id)), Boolean(args.json));
+        });
+      },
+    }),
   },
 });
 
@@ -132,15 +141,20 @@ export const proposal = defineCommand({
         json: jsonArg,
         id: { type: "positional", required: true },
         choice: { type: "string" },
+        "choice-ids": { type: "string" },
         "form-file": { type: "string" },
         "and-approve": { type: "boolean" },
       },
       async run({ args }: { args: CliArgs }) {
         const form = args["form-file"] ? await loadBody(args["form-file"]) : undefined;
+        const choiceIds = args["choice-ids"]
+          ? (JSON.parse(String(args["choice-ids"])) as Record<string, string | string[]>)
+          : undefined;
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(
             await a.proposals.approve(String(args.id), {
               choice: args.choice ? args.choice.split(",") : undefined,
+              selectedChoiceIds: choiceIds,
               form,
             }),
             Boolean(args.json),
@@ -165,7 +179,10 @@ export const proposal = defineCommand({
             printResult(edited, Boolean(args.json));
             return;
           }
-          printResult(await a.proposals.approve(String(args.id), { edited: true }), Boolean(args.json));
+          printResult(
+            await a.proposals.approve(String(args.id), { edited: true, editedPayload: body }),
+            Boolean(args.json),
+          );
         });
       },
     }),
@@ -194,6 +211,24 @@ export const proposal = defineCommand({
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(await a.proposals.redo(String(args.id), args.instructions), Boolean(args.json));
+        });
+      },
+    }),
+    split: defineCommand({
+      meta: { name: "split" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        id: { type: "positional", required: true },
+        title: { type: "string" },
+        project: { type: "string" },
+      },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(
+            await a.proposals.split(String(args.id), { title: args.title, project: args.project }),
+            Boolean(args.json),
+          );
         });
       },
     }),
@@ -396,6 +431,15 @@ export const chat = defineCommand({
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(await a.chat.list(), Boolean(args.json));
+        });
+      },
+    }),
+    "suggest-task": defineCommand({
+      meta: { name: "suggest-task" },
+      args: { home: homeArg, json: jsonArg, id: { type: "positional", required: true } },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.chat.suggestTask(String(args.id)), Boolean(args.json));
         });
       },
     }),

@@ -22,6 +22,7 @@ export const notificationSchema = z
     proposalId: uuidSchema.nullable(),
     reportId: uuidSchema.nullable(),
     createdAt: isoDateSchema,
+    emailedAt: isoDateSchema.nullable().optional(),
   })
   .strict();
 

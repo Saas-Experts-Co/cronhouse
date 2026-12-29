@@ -27,6 +27,14 @@ export const installationConfigSchema = z
         workspaceDir: z.string().min(1),
       })
       .strict(),
+    email: z
+      .object({
+        from: z.string().min(1),
+        apiKey: z.string().min(1),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 

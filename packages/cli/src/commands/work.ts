@@ -328,6 +328,29 @@ export const task = defineCommand({
         });
       },
     }),
+    duplicate: defineCommand({
+      meta: { name: "duplicate" },
+      args: { home: homeArg, json: jsonArg, id: { type: "positional", required: true } },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.tasks.duplicate(String(args.id)), Boolean(args.json));
+        });
+      },
+    }),
+    "move-next": defineCommand({
+      meta: { name: "move-next" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        id: { type: "positional", required: true },
+        at: { type: "string", required: true },
+      },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.tasks.moveNext(String(args.id), String(args.at)), Boolean(args.json));
+        });
+      },
+    }),
     delete: defineCommand({
       meta: { name: "delete" },
       args: {

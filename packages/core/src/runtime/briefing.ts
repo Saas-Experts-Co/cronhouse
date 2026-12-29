@@ -45,7 +45,9 @@ export function formatTaskRunDump(dump: TaskRunDump): string {
       if (sub.description?.trim()) lines.push(`  ${sub.description.trim()}`);
       if (sub.stepSkillSlug?.trim()) lines.push(`  Skill: ${sub.stepSkillSlug.trim()}`);
       if (sub.outcomeKind === "proposal") {
-        lines.push("  This part needs a person to decide. Call proposals_create with HTML and then return status success with outcome.kind proposal. Do not continue to later report subtasks in this turn.");
+        lines.push(
+          "  This part needs a person to decide. Call proposals_create (kind html_form, choice_set, markdown, json, subtask_list, or url_set). For a choice, put groups or choices in payload, including follow_on_steps on the options that should run after approval. Then return status success with outcome.kind proposal. Do not continue to later report subtasks in this turn.",
+        );
       }
     }
   }

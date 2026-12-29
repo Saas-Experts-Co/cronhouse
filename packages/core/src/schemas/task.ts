@@ -49,6 +49,7 @@ export const subtaskSchema = z
     outcomeDestination: outcomeDestinationSchema,
     aiGenerated: z.boolean(),
     createdByRunId: uuidSchema.nullable(),
+    materializedFromProposalId: uuidSchema.nullable().optional(),
     stepOrdinal: z.number().int().positive(),
     stepStatus: stepStatusSchema,
     stepStartedAt: isoDateSchema.nullable(),
@@ -87,6 +88,8 @@ export const taskSchema = z
     subtasks: z.array(subtaskSchema).max(100),
     aiGenerated: z.boolean(),
     isDeleted: z.boolean(),
+    movedNextRunAt: isoDateSchema.nullable().optional(),
+    movedOriginalAt: isoDateSchema.nullable().optional(),
     createdAt: isoDateSchema,
     updatedAt: isoDateSchema,
   })

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AdapterSpec, AdapterStart } from "./types.js";
 import { parseSessionId } from "./types.js";
@@ -205,6 +205,8 @@ export async function runAdapterTurn(
   await mkdir(logsDir, { recursive: true });
   const resolved = resolveBin(spec.bin);
   const child = spawnAdapter(spec, opts);
+  const pidFile = path.join(logsDir, "adapter.pid");
+  if (child.pid) await writeFile(pidFile, `${child.pid}\n`, "utf8");
   const stdoutLog = createWriteStream(path.join(logsDir, "stdout.log"), { flags: "a" });
   const stderrLog = createWriteStream(path.join(logsDir, "stderr.log"), { flags: "a" });
   stderrLog.write(`spawn ${resolved.command} ${JSON.stringify([...resolved.prefixArgs, ...spec.argv(opts)])}\n`);
@@ -265,6 +267,7 @@ export async function runAdapterTurn(
   });
   stdoutLog.end();
   stderrLog.end();
+  await rm(pidFile, { force: true });
 
   let lastMessage = "";
   if (opts.lastMessagePath) {
@@ -280,15 +283,24 @@ export async function runAdapterTurn(
   return { exitCode, sessionId, result, stdout, stderr, lastMessage };
 }
 
-export function killTree(child: ChildProcess): void {
-  if (!child.pid) return;
+export function killPidTree(pid: number): void {
+  if (!Number.isFinite(pid) || pid <= 0) return;
   if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
     return;
   }
   try {
-    process.kill(-child.pid, "SIGTERM");
+    process.kill(-pid, "SIGTERM");
   } catch {
-    child.kill("SIGTERM");
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      /* already gone */
+    }
   }
+}
+
+export function killTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  killPidTree(child.pid);
 }

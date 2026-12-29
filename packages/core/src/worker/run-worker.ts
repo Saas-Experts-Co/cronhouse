@@ -2,13 +2,17 @@ import path from "node:path";
 import { readdir } from "node:fs/promises";
 import type { Ctx } from "../context.js";
 import { adapterFor, extractAdapterError, isRetryableAdapterError, runAdapterTurn } from "../adapters/index.js";
-import { writeMcpWorkspace } from "../adapters/mcp-launch.js";
+import { writeMcpWorkspace, writeResultSchema } from "../adapters/mcp-launch.js";
+import { currentStepSkillSlug, stageStepSkill } from "../runtime/stage-skill.js";
+import { reviewSuccessfulTurn } from "../runtime/completion-review.js";
+import { readFile } from "node:fs/promises";
 import { dumpFromTask, formatTaskRunDump } from "../runtime/briefing.js";
 import { failRun } from "../runtime/steps.js";
 import { completeSuccessfulRun } from "../runtime/complete.js";
 import { createProposal, listProposals, withdrawProposal } from "../runtime/proposals.js";
 import { loadRun, persistRun, runRootFromFile } from "../runtime/store.js";
 import { appendJsonl } from "../json-file.js";
+import { acquireLock, releaseLock } from "../lockfile.js";
 import { getTask } from "../objects/tasks.js";
 import { secretList, secretResolve } from "../vault/tinyvault.js";
 import { taskCompletionProblem } from "../schemas/result-block.js";
@@ -75,6 +79,25 @@ async function listWorkFiles(work: string): Promise<string> {
   return `\n\nWorking directory files:\n${names.sort().map((n) => `- ${n}`).join("\n")}`;
 }
 
+const CHECK_IN_PROMPT =
+  "This is a check-in on a long-running task. Continue the same step. Produce the required outputs from the current input. Do not restart from scratch unless the brief says to. If you are waiting on a person, return status running. If the work is finished, return the result block.";
+
+async function priorSessionBrief(ctx: Ctx, run: { analyzePrior?: boolean; priorFailedRunId: string | null }): Promise<string> {
+  if (!run.analyzePrior || !run.priorFailedRunId) return "";
+  const prior = await loadRun(ctx, run.priorFailedRunId);
+  if (!prior.ok) return "";
+  const logs = path.join(runRootFromFile(prior.data.file), "logs");
+  let last = "";
+  try {
+    last = await readFile(path.join(logs, "stdout.log"), "utf8");
+  } catch {
+    last = "";
+  }
+  const clip = last.trim().slice(-12_000);
+  if (!clip) return "\n\nPrior run ended without a saved transcript. Start this step using the current brief.";
+  return `\n\nAnalyze the prior run transcript before continuing from the requested step. Do not repeat completed work.\n\n--- prior stdout ---\n${clip}\n--- end prior stdout ---`;
+}
+
 async function secretBrief(ctx: Ctx, project: string): Promise<string> {
   const names = new Set<string>();
   const projectList = await secretList(ctx, { project });
@@ -97,19 +120,35 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
   const task = await getTask(ctx, loaded.data.run.taskId);
   if (!task.ok) return task;
   const root = runRootFromFile(loaded.data.file);
+  const lock = await acquireLock(path.join(root, "worker.lock"), "worker");
+  if (!lock.ok) return ok({ id: runId, status: loaded.data.run.status });
+  try {
+    return await runWorkerLoop(ctx, runId, loaded, task, root);
+  } finally {
+    await releaseLock(path.join(root, "worker.lock"));
+  }
+}
+
+async function runWorkerLoop(
+  ctx: Ctx,
+  runId: string,
+  loaded: Awaited<ReturnType<typeof loadRun>> extends infer T ? (T extends { ok: true } ? T : never) : never,
+  task: Awaited<ReturnType<typeof getTask>> extends infer T ? (T extends { ok: true } ? T : never) : never,
+  root: string,
+): Promise<Result<{ id: string; status: string }>> {
+  const startState = loaded.data.run;
+  await persistRun(
+    ctx,
+    { ...startState, resumeRequestedAt: null, waitingCheckIn: false, stalled: false },
+    loaded.data.file,
+  );
   const work = path.join(root, "work");
   const logs = path.join(root, "logs");
-  const spec = adapterFor(loaded.data.run.runtime);
+  const spec = adapterFor(startState.runtime);
   const existing = await listProposals(ctx, { run: runId });
-  let prompt =
-    formatTaskRunDump(dumpFromTask(task.data, runId)) +
-    (await listWorkFiles(work)) +
-    (await secretBrief(ctx, task.data.projectSlug)) +
-    formatResolutions(existing.ok ? existing.data : []);
-  let turns = 0;
-  let rateLimitRetries = 0;
-  let sessionId = loaded.data.run.nativeSessionId;
-  await writeMcpWorkspace(
+  await stageStepSkill(ctx, work, currentStepSkillSlug(task.data, startState));
+  const schemaPath = await writeResultSchema(work);
+  const mcp = await writeMcpWorkspace(
     work,
     mcpEnv(ctx, {
       CRONHOUSE_RUN_ID: runId,
@@ -117,6 +156,21 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
       CRONHOUSE_PROJECT: task.data.projectSlug,
     }),
   );
+  const dump =
+    formatTaskRunDump(dumpFromTask(task.data, runId)) +
+    (await listWorkFiles(work)) +
+    (await secretBrief(ctx, task.data.projectSlug)) +
+    formatResolutions(existing.ok ? existing.data : []) +
+    (await priorSessionBrief(ctx, startState));
+  const planning = startState.status === "planning" && task.data.subtasks.length === 0;
+  let prompt = startState.waitingCheckIn
+    ? CHECK_IN_PROMPT
+    : planning
+      ? `${dump}\n\nThis run is planning. Call runs_setPlan with ordered steps (label, optional skill_slug, notes, optional absorbs_subtask_id). Then continue the first step.`
+      : dump;
+  let turns = 0;
+  let rateLimitRetries = 0;
+  let sessionId = startState.nativeSessionId;
 
   while (turns < TURN_LIMIT) {
     turns += 1;
@@ -129,6 +183,10 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
       return ok({ id: runId, status: current.data.run.status });
     }
 
+    const latestTask = await getTask(ctx, task.data.id);
+    if (latestTask.ok) {
+      await stageStepSkill(ctx, work, currentStepSkillSlug(latestTask.data, current.data.run));
+    }
     const lastMessagePath = path.join(logs, `last-message-${turns}.txt`);
     const turn = await runAdapterTurn(
       spec,
@@ -138,6 +196,8 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
         prompt,
         resumeSessionId: sessionId,
         lastMessagePath,
+        outputSchemaPath: schemaPath,
+        mcpConfigPath: mcp.mcpConfigPath,
       },
       logs,
       (event) => {
@@ -178,7 +238,11 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
         continue;
       }
       if (task.data.longRunning && turn.exitCode === 0) {
-        await persistRun(ctx, { ...current.data.run, status: "running" }, current.data.file);
+        await persistRun(
+          ctx,
+          { ...current.data.run, status: "running", waitingCheckIn: true, lastHeartbeatAt: nowIso() },
+          current.data.file,
+        );
         return ok({ id: runId, status: "running" });
       }
       const latest = await loadRun(ctx, runId);
@@ -195,7 +259,16 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
       continue;
     }
     if (block.status === "running") {
-      await persistRun(ctx, { ...current.data.run, status: "running" }, current.data.file);
+      await persistRun(
+        ctx,
+        {
+          ...current.data.run,
+          status: "running",
+          waitingCheckIn: Boolean(task.data.longRunning),
+          lastHeartbeatAt: nowIso(),
+        },
+        current.data.file,
+      );
       return ok({ id: runId, status: "running" });
     }
     if (block.status === "failure") {
@@ -223,12 +296,16 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
       return ok({ id: runId, status: "needs_review" });
     }
 
-    const latestTask = await getTask(ctx, task.data.id);
     const listed = await listProposals(ctx, { run: runId });
     const hasResolved = listed.ok && listed.data.some((p) => p.status === "approved" || p.status === "edited_then_approved");
+    const afterTask = await getTask(ctx, task.data.id);
     const pendingProposalStep =
-      latestTask.ok &&
-      latestTask.data.subtasks.some((s) => s.outcomeKind === "proposal" && s.stepStatus !== "done");
+      afterTask.ok &&
+      afterTask.data.subtasks.some((s) => s.outcomeKind === "proposal" && s.stepStatus !== "done");
+    if (current.data.run.status === "planning" && afterTask.ok && afterTask.data.subtasks.length === 0) {
+      prompt = "Call runs_setPlan with ordered steps before finishing. Each step needs a label.";
+      continue;
+    }
     if (pendingProposalStep && !hasResolved) {
       const created = await createProposal(ctx, {
         runId,
@@ -245,6 +322,26 @@ export async function startRunWorker(ctx: Ctx, runId: string): Promise<Result<{ 
     if (completionProblem) {
       prompt = completionProblem;
       continue;
+    }
+
+    const reports = block.outcome?.reports ?? [];
+    const reportBodies: Array<{ path: string; filename: string; body: string }> = [];
+    for (const file of reports) {
+      try {
+        const body = await readFile(path.join(root, file.path), "utf8");
+        reportBodies.push({ path: file.path, filename: file.filename, body });
+      } catch {
+        reportBodies.push({ path: file.path, filename: file.filename, body: "" });
+      }
+    }
+    const review = await reviewSuccessfulTurn(ctx, runId, block, reportBodies);
+    if (review.verdict === "continue") {
+      prompt = review.nextAction || "Continue the remaining work.";
+      continue;
+    }
+    if (review.verdict === "blocked") {
+      await failRun(ctx, runId, { reason: review.reason || "Completion review blocked this run", kind: "agent_fail" });
+      return ok({ id: runId, status: "failed" });
     }
 
     const finished = await completeSuccessfulRun(ctx, runId, {

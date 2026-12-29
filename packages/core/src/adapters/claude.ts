@@ -10,8 +10,15 @@ export function claudeSpec(): AdapterSpec {
     bin: claudeBin(),
     sessionEnvKey: "CLAUDE_CONFIG_DIR",
     argv(opts: AdapterStart) {
-      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      const args = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--dangerously-skip-permissions",
+      ];
       if (opts.model) args.push("--model", opts.model);
+      if (opts.mcpConfigPath) args.push("--mcp-config", opts.mcpConfigPath);
       if (opts.resumeSessionId) args.push("--resume", opts.resumeSessionId);
       return args;
     },

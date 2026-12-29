@@ -12,6 +12,12 @@ test("cli exposes init and task subcommands", () => {
   assert.ok("task" in (main.subCommands ?? {}));
   assert.ok("daemon" in (main.subCommands ?? {}));
   assert.ok("proposal" in (main.subCommands ?? {}));
+  assert.ok("analyze-failure" in ((main.subCommands?.run as { subCommands?: object })?.subCommands ?? {}));
+  assert.ok("logs" in ((main.subCommands?.run as { subCommands?: object })?.subCommands ?? {}));
+  assert.ok("duplicate" in ((main.subCommands?.task as { subCommands?: object })?.subCommands ?? {}));
+  assert.ok("move-next" in ((main.subCommands?.task as { subCommands?: object })?.subCommands ?? {}));
+  assert.ok("split" in ((main.subCommands?.proposal as { subCommands?: object })?.subCommands ?? {}));
+  assert.ok("suggest-task" in ((main.subCommands?.chat as { subCommands?: object })?.subCommands ?? {}));
   assert.ok(!("test" in (main.subCommands ?? {})));
 });
 

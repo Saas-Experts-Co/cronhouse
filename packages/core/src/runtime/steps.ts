@@ -73,6 +73,7 @@ export async function spawnSubtask(
     outcomeDestination: "next_step",
     aiGenerated: true,
     createdByRunId: input.runId,
+    materializedFromProposalId: null,
     stepOrdinal: 0,
     stepStatus: "pending",
     stepStartedAt: null,
@@ -112,6 +113,15 @@ export async function failRun(
       failureKind: input.kind ?? "agent_fail",
       failureText: input.reason,
       finishedAt: now,
+      failureAnalysis: {
+        status: "queued",
+        startedAt: null,
+        finishedAt: null,
+        classification: null,
+        summaryTitle: null,
+        error: null,
+        reportPath: null,
+      },
     },
     loaded.data.file,
   );
@@ -138,6 +148,8 @@ export async function failRun(
       runId,
     });
   }
+  const { analyzeFailedRun } = await import("./failure-analysis.js");
+  await analyzeFailedRun(ctx, runId);
   return ok({ id: runId });
 }
 

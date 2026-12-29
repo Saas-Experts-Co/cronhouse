@@ -8,10 +8,27 @@ type ToolDef = {
   inputSchema: Record<string, unknown>;
 };
 
+const analyzeFailure: ToolDef = {
+  name: "analyze_task_run_failure",
+  description: "Write the failure analysis report for a failed run. Call once, then stop.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      run_id: { type: "string" },
+      summary_title: { type: "string" },
+      report_md: { type: "string" },
+      classification: { type: "string" },
+    },
+    required: ["run_id", "summary_title", "report_md", "classification"],
+  },
+};
+
 export function workerTools(): ToolDef[] {
   const chat = Boolean(process.env.CRONHOUSE_CHAT_ID);
   const plan = process.env.CRONHOUSE_CHAT_MODE === "plan";
   if (plan) return [];
+  if (process.env.CRONHOUSE_TOOLSET === "analysis") return [analyzeFailure];
   const secrets: ToolDef = {
     name: "secrets_resolve",
     description: "Which vault holds a secret. Returns project or workspace. Never returns the value.",
@@ -26,6 +43,39 @@ export function workerTools(): ToolDef[] {
     },
   };
   const chatWrite: ToolDef[] = [
+    {
+      name: "tasks_list",
+      description: "List tasks. Optional search, project, and status filters.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          search: { type: "string" },
+          project: { type: "string" },
+          status: { type: "string" },
+        },
+      },
+    },
+    {
+      name: "tasks_get",
+      description: "Read one task in full.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: { id: { type: "string" } },
+        required: ["id"],
+      },
+    },
+    {
+      name: "runs_start",
+      description: "Start a run for a task that already has an agent. Only when the person asks.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: { taskId: { type: "string" } },
+        required: ["taskId"],
+      },
+    },
     {
       name: "tasks_create",
       description: "Create a task. New chat tasks are unassigned, unscheduled, and marked aiGenerated.",
@@ -83,8 +133,7 @@ export function workerTools(): ToolDef[] {
     },
     secrets,
   ];
-  if (chat) return chatWrite;
-  return [
+  const runWrite: ToolDef[] = [
     {
       name: "runs_setStep",
       description: "Progress update for the current run. Best-effort; ignore errors and continue.",
@@ -134,10 +183,38 @@ export function workerTools(): ToolDef[] {
           prompt: { type: "string" },
           html: { type: "string" },
           payload: { type: "object" },
+          proposedEffects: {},
         },
         required: ["prompt"],
       },
     },
+    {
+      name: "runs_setPlan",
+      description: "Materialize the step plan for this run, then continue the first step.",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          runId: { type: "string" },
+          steps: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                label: { type: "string" },
+                skill_slug: { type: "string" },
+                notes: { type: "string" },
+                absorbs_subtask_id: { type: "string" },
+              },
+              required: ["label"],
+            },
+          },
+        },
+        required: ["steps"],
+      },
+    },
+    analyzeFailure,
     {
       name: "proposals_regenerate",
       description: "Replace the payload on an existing proposal after redo.",
@@ -181,6 +258,9 @@ export function workerTools(): ToolDef[] {
     },
     secrets,
   ];
+  if (chat && process.env.CRONHOUSE_RUN_ID) return [...runWrite, ...chatWrite];
+  if (chat) return chatWrite;
+  return runWrite;
 }
 
 async function defaultProject(api: CronhouseApi): Promise<string> {
@@ -240,11 +320,17 @@ export async function dispatchWorkerTool(
     const payload: Record<string, unknown> =
       args.payload && typeof args.payload === "object" ? { ...(args.payload as Record<string, unknown>) } : {};
     if (typeof args.html === "string") payload.html = args.html;
-    if (!payload.html) payload.html = `<p>${String(args.prompt ?? "")}</p>`;
+    const kindGuess =
+      typeof args.kind === "string"
+        ? args.kind
+        : Array.isArray(payload.groups) || Array.isArray(payload.choices)
+          ? "choice_set"
+          : "html_form";
+    if (!payload.html && kindGuess === "html_form") payload.html = `<p>${String(args.prompt ?? "")}</p>`;
     const result = await api.proposals.create({
       runId,
       stepId: typeof args.stepId === "string" ? args.stepId : undefined,
-      kind: (typeof args.kind === "string" ? args.kind : "html_form") as
+      kind: kindGuess as
         | "markdown"
         | "json"
         | "subtask_list"
@@ -255,6 +341,7 @@ export async function dispatchWorkerTool(
       requestKey: typeof args.requestKey === "string" ? args.requestKey : "proposal",
       prompt: String(args.prompt ?? "Needs a decision"),
       payload,
+      proposedEffects: args.proposedEffects,
     });
     return result.ok ? { ok: true, data: { id: result.data.id, status: result.data.status } } : { ok: false, error: result.error };
   }
@@ -298,6 +385,90 @@ export async function dispatchWorkerTool(
     }
     const result = await api.secrets.resolve(secretName, { project, show: false });
     return result.ok ? { ok: true, data: { found: result.data.found } } : { ok: false, error: result.error };
+  }
+
+  if (name === "tasks_list") {
+    if (!envChat) return { ok: false, error: "tasks_list is only bound on chat" };
+    const result = await api.tasks.list({
+      search: typeof args.search === "string" ? args.search : undefined,
+      project: typeof args.project === "string" ? args.project : undefined,
+      status: typeof args.status === "string" ? args.status : undefined,
+    });
+    return result.ok
+      ? { ok: true, data: result.data.map((t) => ({ id: t.id, title: t.title, status: t.status, projectSlug: t.projectSlug })) }
+      : { ok: false, error: result.error };
+  }
+
+  if (name === "tasks_get") {
+    if (!envChat) return { ok: false, error: "tasks_get is only bound on chat" };
+    if (typeof args.id !== "string") return { ok: false, error: "id required" };
+    const result = await api.tasks.get(args.id);
+    return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+  }
+
+  if (name === "runs_start") {
+    if (!envChat) return { ok: false, error: "runs_start is only bound on chat" };
+    if (typeof args.taskId !== "string") return { ok: false, error: "taskId required" };
+    const result = await api.runs.start(args.taskId);
+    return result.ok ? { ok: true, data: { id: result.data.id, status: result.data.status } } : { ok: false, error: result.error };
+  }
+
+  if (name === "runs_setPlan") {
+    const runId = runIdOf(args.runId);
+    if (!runId) return { ok: false, error: "runId required" };
+    const loaded = await api.runs.get(runId);
+    if (!loaded.ok) return { ok: false, error: loaded.error };
+    const steps = Array.isArray(args.steps) ? args.steps : [];
+    const { materializeTaskStepPlan } = await import("../runtime/plan.js");
+    const result = await materializeTaskStepPlan(api.ctx, {
+      runId,
+      taskId: loaded.data.taskId,
+      steps: steps.map((s) => {
+        const rec = s && typeof s === "object" ? (s as Record<string, unknown>) : {};
+        return {
+          label: String(rec.label ?? ""),
+          skill_slug: typeof rec.skill_slug === "string" ? rec.skill_slug : null,
+          notes: typeof rec.notes === "string" ? rec.notes : null,
+          absorbs_subtask_id: typeof rec.absorbs_subtask_id === "string" ? rec.absorbs_subtask_id : null,
+        };
+      }),
+    });
+    return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+  }
+
+  if (name === "analyze_task_run_failure") {
+    const runId = typeof args.run_id === "string" ? args.run_id : runIdOf();
+    if (!runId) return { ok: false, error: "run_id required" };
+    const root = process.env.CRONHOUSE_RUN_ROOT;
+    const markdown = String(args.report_md ?? "");
+    if (!markdown.trim()) return { ok: false, error: "report_md required" };
+    if (root) {
+      const dest = path.join(root, "output", "files", "failure-analysis.md");
+      await mkdir(path.dirname(dest), { recursive: true });
+      await writeFile(dest, markdown.endsWith("\n") ? markdown : `${markdown}\n`, "utf8");
+    }
+    const { persistRun, loadRun } = await import("../runtime/store.js");
+    const loaded = await loadRun(api.ctx, runId);
+    if (loaded.ok) {
+      const now = new Date().toISOString();
+      await persistRun(
+        api.ctx,
+        {
+          ...loaded.data.run,
+          failureAnalysis: {
+            status: "completed",
+            startedAt: loaded.data.run.failureAnalysis?.startedAt ?? now,
+            finishedAt: now,
+            classification: typeof args.classification === "string" ? args.classification : null,
+            summaryTitle: typeof args.summary_title === "string" ? args.summary_title : null,
+            error: null,
+            reportPath: "output/files/failure-analysis.md",
+          },
+        },
+        loaded.data.file,
+      );
+    }
+    return { ok: true, data: { path: "output/files/failure-analysis.md" } };
   }
 
   if (name === "tasks_create") {

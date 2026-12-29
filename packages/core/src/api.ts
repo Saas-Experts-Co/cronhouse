@@ -60,10 +60,19 @@ import {
   setSkillEnabled,
   updateSkill,
 } from "./objects/skills.js";
-import { createTask, getTask, listTasks, removeTask, updateTask } from "./objects/tasks.js";
+import {
+  createTask,
+  duplicateTask,
+  getTask,
+  listTasks,
+  moveNextOccurrence,
+  removeTask,
+  updateTask,
+} from "./objects/tasks.js";
 import { addComment, listComments } from "./objects/comments.js";
 import { cancelRun, getRun, listRunEvents, listRuns, retryRun, startRun } from "./runtime/runs.js";
 import { failRun, pauseRun, resumeRun, setStep, spawnSubtask } from "./runtime/steps.js";
+import { analyzeFailedRun } from "./runtime/failure-analysis.js";
 import {
   approveProposal,
   createProposal,
@@ -73,6 +82,7 @@ import {
   redoProposal,
   regenerateProposal,
   rejectProposal,
+  splitProposalToTask,
 } from "./runtime/proposals.js";
 import { copyReportFiles, getReport, listReports, writeReport } from "./runtime/reports.js";
 import {
@@ -81,7 +91,17 @@ import {
   markAllNotificationsSeen,
   markNotificationSeen,
 } from "./runtime/notifications.js";
-import { applyChat, chatHistory, listChats, proposeAgentEdit, sendChat, startChat } from "./chat/sessions.js";
+import {
+  applyChat,
+  chatHistory,
+  listChats,
+  proposeAgentEdit,
+  recoverOrphanChats,
+  sendChat,
+  startChat,
+} from "./chat/sessions.js";
+import { suggestTaskFromTranscript } from "./chat/suggest-task.js";
+import { listRunTranscript } from "./runtime/transcript.js";
 import { listRuntimes, runtimeLogin, runtimeStatus } from "./runtime/runtimes.js";
 import { scheduleTick } from "./schedule/tick.js";
 import { daemonEnsure, daemonStart, daemonStatus, daemonStop } from "./daemon/loop.js";
@@ -171,6 +191,8 @@ export function bindApi(ctx: Ctx) {
       get: (id: string) => getTask(ctx, id),
       create: (input: Parameters<typeof createTask>[1]) => createTask(ctx, input),
       update: (id: string, input: Parameters<typeof updateTask>[2]) => updateTask(ctx, id, input),
+      duplicate: (id: string) => duplicateTask(ctx, id),
+      moveNext: (id: string, runAt: string) => moveNextOccurrence(ctx, id, runAt),
       remove: (id: string, hard?: boolean) => removeTask(ctx, id, hard),
       addComment: (id: string, input: Parameters<typeof addComment>[2]) => addComment(ctx, id, input),
       listComments: (id: string) => listComments(ctx, id),
@@ -181,12 +203,14 @@ export function bindApi(ctx: Ctx) {
       list: (q?: Parameters<typeof listRuns>[1]) => listRuns(ctx, q),
       get: (id: string) => getRun(ctx, id),
       events: (id: string, opts?: Parameters<typeof listRunEvents>[2]) => listRunEvents(ctx, id, opts),
+      logs: (id: string) => listRunTranscript(ctx, id),
       pause: (id: string) => pauseRun(ctx, id),
       resume: (id: string) => resumeRun(ctx, id),
       cancel: (id: string, reason?: string) => cancelRun(ctx, id, reason),
       retry: (id: string, opts?: Parameters<typeof retryRun>[2]) => retryRun(ctx, id, opts),
       setStep: (input: Parameters<typeof setStep>[1]) => setStep(ctx, input),
       fail: (id: string, input?: Parameters<typeof failRun>[2]) => failRun(ctx, id, input),
+      analyzeFailure: (id: string) => analyzeFailedRun(ctx, id),
     },
     reports: {
       list: (q?: Parameters<typeof listReports>[1]) => listReports(ctx, q),
@@ -203,6 +227,7 @@ export function bindApi(ctx: Ctx) {
       edit: (id: string, payload: Record<string, unknown>) => editProposal(ctx, id, payload),
       reject: (id: string, reason?: string) => rejectProposal(ctx, id, reason),
       redo: (id: string, instructions: string) => redoProposal(ctx, id, instructions),
+      split: (id: string, input?: Parameters<typeof splitProposalToTask>[2]) => splitProposalToTask(ctx, id, input),
     },
     notifications: {
       list: (q?: Parameters<typeof listNotifications>[1]) => listNotifications(ctx, q),
@@ -217,6 +242,8 @@ export function bindApi(ctx: Ctx) {
       list: () => listChats(ctx),
       proposeAgent: (id: string, patch: Parameters<typeof proposeAgentEdit>[2]) => proposeAgentEdit(ctx, id, patch),
       apply: (id: string) => applyChat(ctx, id),
+      suggestTask: (id: string) => suggestTaskFromTranscript(ctx, id),
+      recoverOrphans: () => recoverOrphanChats(ctx),
     },
     runtime: {
       list: () => listRuntimes(ctx),

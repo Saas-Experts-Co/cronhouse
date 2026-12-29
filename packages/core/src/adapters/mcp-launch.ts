@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { resultBlockJsonSchema } from "../schemas/result-block.js";
 
 export function mcpServerPath(): string {
   const here = fileURLToPath(import.meta.url);
@@ -24,7 +25,7 @@ export function mcpServerLaunch(envFile?: string): { command: string; args: stri
 export async function writeMcpWorkspace(
   workDir: string,
   env: Record<string, string>,
-): Promise<{ command: string; args: string[] }> {
+): Promise<{ command: string; args: string[]; mcpConfigPath: string }> {
   await mkdir(path.join(workDir, ".codex"), { recursive: true });
   const server = mcpServerPath();
   await writeFile(
@@ -66,7 +67,31 @@ export async function writeMcpWorkspace(
     ].join("\n"),
     "utf8",
   );
-  return { command, args };
+  const mcpConfigPath = path.join(workDir, ".mcp.json").replace(/\\/g, "/");
+  await writeFile(
+    mcpConfigPath,
+    `${JSON.stringify(
+      {
+        mcpServers: {
+          cronhouse: {
+            type: "stdio",
+            command,
+            args,
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  return { command, args, mcpConfigPath };
+}
+
+export async function writeResultSchema(workDir: string): Promise<string> {
+  const dest = path.join(workDir, "cronhouse-result.schema.json");
+  await writeFile(dest, `${JSON.stringify(resultBlockJsonSchema, null, 2)}\n`, "utf8");
+  return dest;
 }
 
 export function tomlInline(value: unknown): string {

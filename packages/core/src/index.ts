@@ -11,5 +11,16 @@ export { resolveModel } from "./runtime/model.js";
 export { nextFireAt } from "./schedule/next-fire.js";
 export { formatTaskRunDump, dumpFromTask } from "./runtime/briefing.js";
 export { decideProposalAnswer, isApprovedStatus, requiredOutcomeForStep, outcomeKindProblem } from "./runtime/proposal-flow.js";
+export {
+  collapseChoiceSetPayload,
+  extractFollowOnSteps,
+  normalizeChoiceSetSelections,
+  validateChoiceSetSelections,
+} from "./runtime/choice-set.js";
+export { isEmailConfigured } from "./runtime/email.js";
+export { buildTemplatedFailureReport } from "./runtime/failure-analysis.js";
+export { deriveAmendmentHints } from "./runtime/amendments.js";
+export { parseTaskDraft } from "./chat/suggest-task.js";
+export { parseCompletionReview } from "./runtime/completion-review.js";
 export { adapterFor, extractResultBlock, parseSessionId } from "./adapters/index.js";
 export * from "./schemas/index.js";

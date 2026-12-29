@@ -92,6 +92,8 @@ export async function createAgent(
   } catch {
     /* house files optional on first agent */
   }
+  const { writeNativeAgentDefs } = await import("../runtime/agent-defs.js");
+  await writeNativeAgentDefs(path.join(dir, "workspace"), agent);
   const saved = await persistAgent(ctx, agent);
   if (!saved.ok) return saved;
   const { copyRuntime, listSkills } = await import("./skills.js");
@@ -137,6 +139,8 @@ export async function updateAgent(
   const next = { ...current.data, ...patch, updatedAt: nowIso() };
   if (patch.instructions !== undefined) {
     await writeFile(path.join(agentDir(ctx.home, next.slug), "AGENTS.md"), next.instructions ?? "", "utf8");
+    const { writeNativeAgentDefs } = await import("../runtime/agent-defs.js");
+    await writeNativeAgentDefs(path.join(agentDir(ctx.home, next.slug), "workspace"), next);
   }
   if (patch.personality !== undefined) {
     await writeFile(path.join(agentDir(ctx.home, next.slug), "SOUL.md"), next.personality ?? "", "utf8");

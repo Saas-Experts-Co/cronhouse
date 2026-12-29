@@ -29,9 +29,27 @@ export const runSchema = z
     cancelReason: z.string().nullable(),
     failureKind: z.string().nullable(),
     failureText: z.string().nullable(),
+    failureAnalysis: z
+      .object({
+        status: z.enum(["queued", "in_progress", "completed", "failed"]),
+        startedAt: isoDateSchema.nullable(),
+        finishedAt: isoDateSchema.nullable(),
+        classification: z.string().nullable(),
+        summaryTitle: z.string().nullable(),
+        error: z.string().nullable(),
+        reportPath: z.string().nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    resumeRequestedAt: isoDateSchema.nullable().optional(),
     finalSummary: z.string().nullable(),
     priorFailedRunId: uuidSchema.nullable(),
     resumeFromStepId: uuidSchema.nullable(),
+    analyzePrior: z.boolean().optional(),
+    interruptedResumes: z.record(z.string(), z.number().int()).optional(),
+    stalled: z.boolean().optional(),
+    waitingCheckIn: z.boolean().optional(),
     createdAt: isoDateSchema,
     updatedAt: isoDateSchema,
   })

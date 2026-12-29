@@ -32,10 +32,8 @@ export async function fanOutNotice(
     reportId?: string | null;
   },
 ): Promise<void> {
-  if (!input.channelSlug) return;
-  const channel = await getChannel(ctx, input.channelSlug);
-  if (!channel.ok) return;
-  const rule = channel.data.notices[KIND_TO_NOTICE[input.kind]];
+  const channel = input.channelSlug ? await getChannel(ctx, input.channelSlug) : null;
+  const rule = channel?.ok ? channel.data.notices[KIND_TO_NOTICE[input.kind]] : { mode: "everyone" as const, userIds: [] };
   const users = await listUsers(ctx);
   const enabled = users.ok ? users.data.filter((u) => !u.disabled) : [];
   const now = nowIso();
@@ -53,6 +51,7 @@ export async function fanOutNotice(
       proposalId: input.proposalId ?? null,
       reportId: input.reportId ?? null,
       createdAt: now,
+      emailedAt: null,
     };
     await writeJsonFile(notificationPath(ctx.home, n.id), n);
     await ctx.index.upsert({
@@ -69,6 +68,12 @@ export async function fanOutNotice(
       updatedAt: now,
       isDeleted: false,
     });
+    try {
+      const { sendNotificationEmail } = await import("./email.js");
+      await sendNotificationEmail(ctx, n);
+    } catch {
+      /* daemon flush retries */
+    }
   };
 
   if (rule.mode === "no_one") return;

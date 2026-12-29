@@ -15,7 +15,14 @@ export async function scheduleTick(ctx: Ctx): Promise<Result<{ started: string[]
     if (!task.ok || task.data.isDeleted || !task.data.assignedAgentSlug) continue;
     const run = await startRun(ctx, task.data.id);
     if (run.ok) started.push(run.data.id);
-    const next = nextFireAt(row.cronExpression, row.timezone, new Date(now));
+    const movedOriginal = task.data.movedOriginalAt;
+    const next = movedOriginal
+      ? nextFireAt(row.cronExpression, row.timezone, new Date(movedOriginal))
+      : nextFireAt(row.cronExpression, row.timezone, new Date(now));
+    if (task.data.movedNextRunAt || task.data.movedOriginalAt) {
+      const { persistTaskMovedClear } = await import("../objects/tasks.js");
+      await persistTaskMovedClear(ctx, task.data.id);
+    }
     if (next) {
       await ctx.index.upsertSchedule({ ...row, nextFireAt: next });
     }

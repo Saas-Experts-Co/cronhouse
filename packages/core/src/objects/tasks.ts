@@ -56,6 +56,7 @@ function normalizeSubtasks(items: Task["subtasks"] | undefined): Subtask[] {
       outcomeDestination: s.outcomeDestination ?? (last ? "external_report" : "next_step"),
       aiGenerated: s.aiGenerated ?? false,
       createdByRunId: s.createdByRunId ?? null,
+      materializedFromProposalId: s.materializedFromProposalId ?? null,
       stepOrdinal: i + 1,
       stepStatus: s.stepStatus ?? "pending",
       stepStartedAt: s.stepStartedAt ?? null,
@@ -141,7 +142,11 @@ async function persistTask(ctx: Ctx, task: Task): Promise<Result<Task>> {
   });
   await ctx.index.replaceTags(parsed.data.id, parsed.data.tagSlugs);
   if (parsed.data.cronExpression && !parsed.data.isDeleted) {
-    const next = nextFireAt(parsed.data.cronExpression, parsed.data.timezone);
+    const moved = parsed.data.movedNextRunAt;
+    const next =
+      moved && moved > nowIso()
+        ? moved
+        : nextFireAt(parsed.data.cronExpression, parsed.data.timezone);
     if (next) {
       await ctx.index.upsertSchedule({
         taskId: parsed.data.id,
@@ -264,6 +269,94 @@ export async function updateTask(ctx: Ctx, id: string, input: TaskUpdateInput): 
     }
   }
   return saved;
+}
+
+export async function persistTaskMovedClear(ctx: Ctx, id: string): Promise<Result<Task>> {
+  const current = await getTask(ctx, id);
+  if (!current.ok) return current;
+  return persistTask(ctx, {
+    ...current.data,
+    movedNextRunAt: null,
+    movedOriginalAt: null,
+    updatedAt: nowIso(),
+  });
+}
+
+export async function duplicateTask(ctx: Ctx, id: string): Promise<Result<Task>> {
+  const current = await getTask(ctx, id);
+  if (!current.ok) return current;
+  const src = current.data;
+  return createTask(ctx, {
+    title: src.title.startsWith("Copy of ") ? src.title : `Copy of ${src.title}`,
+    project: src.projectSlug,
+    channel: src.channelSlug ?? undefined,
+    assignAgent: src.assignedAgentSlug ?? undefined,
+    assignUser: src.assignedToUserSlug ?? undefined,
+    due: src.dueDate ?? undefined,
+    cron: src.cronExpression ?? undefined,
+    tz: src.timezone,
+    body: {
+      description: src.description,
+      tagSlugs: src.tagSlugs,
+      model: src.model,
+      stepSkillSlug: src.stepSkillSlug,
+      longRunning: src.longRunning,
+      outcomeKind: src.outcomeKind,
+      outcomeDestination: src.outcomeDestination,
+      contextFiles: src.contextFiles,
+      liveContext: src.liveContext,
+      attachments: src.attachments.map((a) => ({ ...a, id: newId() })),
+      subtasks: src.subtasks.map((s) => ({
+        ...s,
+        id: newId(),
+        status: "todo",
+        stepStatus: "pending",
+        stepStartedAt: null,
+        stepFinishedAt: null,
+        stepOutput: null,
+        percentComplete: null,
+        createdByRunId: null,
+        materializedFromProposalId: null,
+      })),
+    },
+  });
+}
+
+export async function moveNextOccurrence(
+  ctx: Ctx,
+  id: string,
+  runAt: string,
+): Promise<Result<Task>> {
+  const current = await getTask(ctx, id);
+  if (!current.ok) return current;
+  const task = current.data;
+  if (!task.cronExpression || task.recurringSchedulePaused) {
+    return err("invalid_object", "Only tasks with an active repeat can move their next run");
+  }
+  const at = new Date(runAt);
+  if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) {
+    return err("invalid_object", "Pick a time in the future");
+  }
+  const original = task.movedOriginalAt
+    ? new Date(task.movedOriginalAt)
+    : (() => {
+        const n = nextFireAt(task.cronExpression, task.timezone);
+        return n ? new Date(n) : null;
+      })();
+  if (!original) return err("invalid_object", "This task's repeat could not be read");
+  const following = nextFireAt(task.cronExpression, task.timezone, original);
+  if (following && at.getTime() >= Date.parse(following)) {
+    return err("invalid_object", "The next run must stay before the run after it");
+  }
+  if (at.getTime() === original.getTime()) {
+    return persistTask(ctx, { ...task, movedNextRunAt: null, movedOriginalAt: null, updatedAt: nowIso() });
+  }
+  return persistTask(ctx, {
+    ...task,
+    movedNextRunAt: at.toISOString(),
+    movedOriginalAt: original.toISOString(),
+    updatedAt: nowIso(),
+  });
 }
 
 export async function removeTask(ctx: Ctx, id: string, hard = false): Promise<Result<{ id: string }>> {

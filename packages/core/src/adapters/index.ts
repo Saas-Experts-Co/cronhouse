@@ -8,4 +8,11 @@ export function adapterFor(runtime: RuntimeKind): AdapterSpec {
 
 export { parseSessionId } from "./types.js";
 export type { AdapterSpec, AdapterStart, RuntimeKind } from "./types.js";
-export { runAdapterTurn, extractResultBlock, extractAdapterError, isRetryableAdapterError, killTree } from "./spawn.js";
+export {
+  runAdapterTurn,
+  extractResultBlock,
+  extractAdapterError,
+  isRetryableAdapterError,
+  killTree,
+  killPidTree,
+} from "./spawn.js";

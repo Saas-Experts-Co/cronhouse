@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Schedule AI agent work and pause for human review.</p>
+<h2 align="center">AI-first task and workflow management for teams</h2>
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·

@@ -147,7 +147,7 @@ async function passwords(w: World): Promise<void> {
   expectFail(await sh(w.ctx, ["project", "list", "--url", w.ctx.daemon!.url], { home: path.join(w.root, "bare") }), "no cert", undefined);
   expectFail(await sh(w.ctx, ["project", "list"], { home, env: { CRONHOUSE_URL: w.ctx.daemon!.url } }), "env url", "unauthorized");
 
-  for (const argv of [["init"], ["daemon", "stop"], ["daemon", "start"], ["daemon", "ensure"], ["daemon", "install"], ["daemon", "uninstall"], ["runtime", "login", "codex"], ["run-worker", "--run-id", "x"]]) {
+  for (const argv of [["init"], ["daemon", "stop"], ["daemon", "start"], ["daemon", "ensure"], ["daemon", "install", "--accept-risk"], ["daemon", "uninstall"], ["runtime", "login", "codex"], ["run-worker", "--run-id", "x"]]) {
     expectFail(await shViaProxy(w.ctx, argv, { clientHome: await w.client(OWNER) }), argv.join(" "), "forbidden");
   }
 

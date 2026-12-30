@@ -35,7 +35,7 @@ export const completionReviewJsonSchema = {
   additionalProperties: false,
   required: ["verdict", "reason", "next_action", "requirements"],
   properties: {
-    verdict: { enum: ["complete", "continue", "blocked"] },
+    verdict: { type: "string", enum: ["complete", "continue", "blocked"] },
     reason: { type: "string" },
     next_action: { type: ["string", "null"] },
     requirements: {
@@ -46,7 +46,7 @@ export const completionReviewJsonSchema = {
         required: ["requirement", "verdict", "evidence"],
         properties: {
           requirement: { type: "string" },
-          verdict: { enum: ["satisfied", "not_applicable", "missing", "blocked"] },
+        verdict: { type: "string", enum: ["satisfied", "not_applicable", "missing", "blocked"] },
           evidence: { type: "string" },
         },
       },

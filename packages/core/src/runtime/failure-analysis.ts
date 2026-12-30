@@ -143,14 +143,14 @@ async function runAgentAnalysis(
 ): Promise<{ markdown: string; error: string | null }> {
   const evidence = await collectRunEvidence(root);
   const spec = adapterFor(run.runtime);
-  const work = path.join(root, "work");
+  const work = path.join(root, "analysis-work");
   await mkdir(work, { recursive: true });
   const logs = path.join(root, "logs");
   await mkdir(logs, { recursive: true });
   const lastMessagePath = path.join(logs, "failure-analysis-last.txt");
   const { writeMcpWorkspace } = await import("../adapters/mcp-launch.js");
   const { stageStepSkill } = await import("./stage-skill.js");
-  await stageStepSkill(ctx, work, "cronhouse-task-failure-analyzer");
+  await stageStepSkill(ctx, work, "cronhouse-task-failure-analyzer", spec.runtime);
   const mcp = await writeMcpWorkspace(work, {
     CRONHOUSE_HOME: ctx.home,
     CRONHOUSE_RUN_ID: run.id,
@@ -166,6 +166,7 @@ async function runAgentAnalysis(
         prompt: analysisPrompt(run, task, fallback, evidence),
         lastMessagePath,
         mcpConfigPath: mcp.mcpConfigPath,
+        mcp: { command: mcp.command, args: mcp.args, env: {} },
       },
       path.join(logs, "failure-analysis"),
     );

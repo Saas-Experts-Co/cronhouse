@@ -17,10 +17,11 @@ function failed(what: string, result: SpawnSyncReturns<string>): Err {
   return err("unavailable", `${what}: ${detail}`);
 }
 
-export async function daemonInstall(ctx: Ctx, opts: { system?: boolean } = {}): Promise<Result<{ method: string }>> {
+export async function daemonInstall(ctx: Ctx, opts: { system?: boolean; acceptRisk?: boolean } = {}): Promise<Result<{ method: string }>> {
   if (opts.system) {
     return err("invalid_object", "--system is not supported. Cronhouse installs for the current user only.");
   }
+  if (opts.acceptRisk !== true) return err("risk_not_accepted", "Accept the unattended agent access warning before installing the daemon.");
   if (process.platform === "win32") return installSchtasks(ctx);
   if (process.platform === "darwin") return installLaunchd(ctx);
   return installUnix(ctx);

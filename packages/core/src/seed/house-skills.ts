@@ -6,7 +6,7 @@ import { ensureDir, writeJsonFile } from "../json-file.js";
 import { skillDir, skillPath } from "../paths.js";
 import type { Skill } from "../schemas/skill.js";
 import { nowIso } from "../time.js";
-import { copyRuntime, getSkill } from "../objects/skills.js";
+import { publishWorkspaceSkill, getSkill } from "../objects/skills.js";
 
 export type HouseSkillSeed = {
   slug: string;
@@ -205,12 +205,6 @@ export async function seedHouseSkills(ctx: Ctx): Promise<void> {
       updatedAt: now,
       isDeleted: false,
     });
-    await copyRuntime(ctx, skill);
-    const house = path.join(ctx.home, "workspace");
-    for (const rel of [path.join(".agents", "skills", skill.slug), path.join(".claude", "skills", skill.slug)]) {
-      const copyDest = path.join(house, rel);
-      await ensureDir(copyDest);
-      await writeFile(path.join(copyDest, "SKILL.md"), `${seed.markdown.trim()}\n`, "utf8");
-    }
+    await publishWorkspaceSkill(ctx, skill);
   }
 }

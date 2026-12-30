@@ -38,7 +38,7 @@ export const resultBlockSchema = z
               .strict(),
           )
           .optional(),
-        proposal_id: z.uuid().optional(),
+        proposal_id: z.uuid().nullish(),
       })
       .strict()
       .nullable()
@@ -54,18 +54,19 @@ export type Completion = z.infer<typeof completionSchema>;
 export const resultBlockJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["cronhouse_result", "status", "message", "next_action", "error"],
+  required: ["cronhouse_result", "status", "message", "next_action", "error", "outcome", "completion"],
   properties: {
-    cronhouse_result: { const: 1 },
-    status: { enum: ["running", "continue", "success", "failure"] },
+    cronhouse_result: { type: "integer", const: 1 },
+    status: { type: "string", enum: ["running", "continue", "success", "failure"] },
     message: { type: ["string", "null"] },
     next_action: { type: ["string", "null"] },
     error: { type: ["string", "null"] },
     outcome: {
       type: ["object", "null"],
       additionalProperties: false,
+      required: ["kind", "reports", "proposal_id"],
       properties: {
-        kind: { enum: ["report", "proposal"] },
+        kind: { type: "string", enum: ["report", "proposal"] },
         reports: {
           type: "array",
           items: {
@@ -78,12 +79,13 @@ export const resultBlockJsonSchema = {
             },
           },
         },
-        proposal_id: { type: "string" },
+        proposal_id: { type: ["string", "null"] },
       },
     },
     completion: {
       type: ["object", "null"],
       additionalProperties: false,
+      required: ["requirements", "remaining_work"],
       properties: {
         requirements: {
           type: "array",
@@ -93,7 +95,7 @@ export const resultBlockJsonSchema = {
             required: ["requirement", "status", "evidence"],
             properties: {
               requirement: { type: "string" },
-              status: { enum: ["complete", "not_applicable", "pending", "blocked"] },
+              status: { type: "string", enum: ["complete", "not_applicable", "pending", "blocked"] },
               evidence: { type: "string" },
             },
           },

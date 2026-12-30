@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isoDateSchema, runtimeKindSchema, uuidSchema } from "./shared.js";
+import { isoDateSchema, runtimeKindSchema, slugSchema, uuidSchema } from "./shared.js";
 
 export const runStatusSchema = z.enum([
   "planning",
@@ -20,6 +20,7 @@ export const runSchema = z
     connectionId: z.string().nullable(),
     model: z.string().nullable(),
     nativeSessionId: z.string().nullable(),
+    nativeAgent: z.object({ name: slugSchema }).strict().optional(),
     currentStepId: uuidSchema.nullable(),
     startedAt: isoDateSchema,
     finishedAt: isoDateSchema.nullable(),

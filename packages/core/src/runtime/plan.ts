@@ -6,8 +6,10 @@ import { err, ok, type Result } from "../result.js";
 import type { Subtask, Task } from "../schemas/task.js";
 import { nowIso } from "../time.js";
 import { getTask } from "../objects/tasks.js";
-import { getSkill, listSkills } from "../objects/skills.js";
+import { listSkills, nativeSkillPath } from "../objects/skills.js";
 import { loadRun, persistRun } from "./store.js";
+import { access } from "node:fs/promises";
+import path from "node:path";
 
 export type PlannerStep = {
   label: string;
@@ -39,8 +41,14 @@ export async function materializeTaskStepPlan(
   const loaded = await loadRun(ctx, input.runId);
   if (!loaded.ok) return loaded;
   const catalog = new Set<string>();
-  const listed = await listSkills(ctx, { enabled: true });
-  if (listed.ok) for (const s of listed.data) catalog.add(s.slug);
+  const runtime = loaded.data.run.runtime;
+  const listed = await listSkills(ctx, { enabled: true, runtime, agent: task.data.assignedAgentSlug ?? undefined });
+  if (listed.ok) for (const skill of listed.data) {
+    if (skill.channelSlug && skill.channelSlug !== task.data.channelSlug) continue;
+    const work = path.join(path.dirname(loaded.data.file), "work");
+    if (loaded.data.run.nativeAgent && !(await access(path.join(nativeSkillPath(work, runtime, skill.slug), "SKILL.md")).then(() => true, () => false))) continue;
+    catalog.add(skill.slug);
+  }
   const valid = validateTaskStepPlan(input.steps, catalog);
   if (!valid.ok) return err("invalid_object", valid.error ?? "Invalid plan");
 
@@ -54,13 +62,8 @@ export async function materializeTaskStepPlan(
 
   for (const step of input.steps) {
     if (!step.label?.trim()) continue;
-    const slug = step.skill_slug?.trim() || null;
-    if (slug) {
-      const skill = await getSkill(ctx, slug);
-      if (!skill.ok) {
-        /* catalog warning already recorded */
-      }
-    }
+    const requestedSkill = step.skill_slug?.trim();
+    const slug = requestedSkill && catalog.has(requestedSkill) ? requestedSkill : null;
     if (step.absorbs_subtask_id) {
       const existing = task.data.subtasks.find((s) => s.id === step.absorbs_subtask_id);
       if (!existing) return err("not_found", `Absorbed subtask not found: ${step.absorbs_subtask_id}`);

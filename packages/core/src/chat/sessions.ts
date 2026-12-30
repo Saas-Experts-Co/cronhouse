@@ -3,12 +3,18 @@ import path from "node:path";
 import type { Ctx } from "../context.js";
 import { newId } from "../ids.js";
 import { appendJsonl, ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
-import { chatDir } from "../paths.js";
+import { chatDir, homePaths } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
 import { chatSessionSchema, type ChatSession } from "../schemas/chat.js";
 import { nowIso } from "../time.js";
 import { adapterFor, extractAdapterError, isRetryableAdapterError, runAdapterTurn } from "../adapters/index.js";
 import { writeMcpWorkspace } from "../adapters/mcp-launch.js";
+import { getAgent } from "../objects/agents.js";
+import { getTask } from "../objects/tasks.js";
+import { loadRun } from "../runtime/store.js";
+import { loadNativeDefinition } from "../runtime/agent-defs.js";
+import { prepareRuntimeWorkspace } from "../runtime/workspace.js";
+import { nativeAgentLaunchSchema } from "../schemas/agent.js";
 
 export type ChatMessage = {
   role: "user" | "assistant";
@@ -32,7 +38,23 @@ export async function startChat(
   } = {},
 ): Promise<Result<ChatSession>> {
   const now = nowIso();
-  const runtime = input.runtime ?? "codex";
+  const slug = input.agent ?? input.agentSlug;
+  const resolved = slug ? await getAgent(ctx, slug) : null;
+  if (resolved && !resolved.ok) return resolved;
+  const agent = resolved?.data;
+  const runtime = input.runtime ?? (agent?.runtime === "claude" ? "claude" : "codex");
+  const selected = agent ? await loadNativeDefinition(homePaths(ctx.home).workspace, agent, runtime) : null;
+  if (selected && !selected.ok) return selected;
+  let taskId = input.task;
+  if (!taskId && input.run) {
+    const run = await loadRun(ctx, input.run);
+    if (run.ok) taskId = run.data.run.taskId;
+  }
+  const task = taskId ? await getTask(ctx, taskId) : null;
+  const project = task?.ok ? task.data.projectSlug : agent?.projectSlugs[0];
+  if (agent && !agent.isGlobal && (!project || !agent.projectSlugs.includes(project))) {
+    return err("forbidden", `Agent ${agent.slug} is not available in this project`);
+  }
   const session: ChatSession = {
     id: newId(),
     title: input.title ?? null,
@@ -40,8 +62,10 @@ export async function startChat(
     userSlug: ctx.actor?.slug ?? null,
     agentSlug: input.agent ?? input.agentSlug ?? null,
     runtime,
-    model: input.model ?? (runtime === "codex" ? "gpt-5.6-luna" : null),
+    model: input.model ?? selected?.data.model ?? (runtime === "codex" ? "gpt-5.6-luna" : null),
     nativeSessionId: null,
+    nativeAgent: selected ? { name: selected.data.launch.name } : undefined,
+    preparedWorkspace: true,
     scope: {
       taskId: input.task ?? null,
       runId: input.run ?? null,
@@ -57,7 +81,14 @@ export async function startChat(
   if (!parsed.success) return err("invalid_object", parsed.error.message);
   const dir = chatDir(ctx.home, parsed.data.id);
   await ensureDir(dir);
-  await ensureDir(path.join(dir, "work"));
+  const prepared = await prepareRuntimeWorkspace(ctx, path.join(dir, "work"), {
+    runtime, agent, project, selected: selected?.data, channel: task?.ok ? task.data.channelSlug : null,
+  });
+  if (!prepared.ok) return prepared;
+  if (selected) {
+    const snapshot = await writeJsonFile(path.join(dir, "native-agent.json"), selected.data.launch);
+    if (!snapshot.ok) return snapshot;
+  }
   await ensureDir(path.join(dir, "logs"));
   const file = path.join(dir, "session.json");
   await writeJsonFile(file, parsed.data);
@@ -118,6 +149,8 @@ export async function sendChat(
   const session = await getChat(ctx, id);
   if (!session.ok) return session;
   const dir = chatDir(ctx.home, session.data.id);
+  const native = session.data.nativeAgent ? await readJsonFile(path.join(dir, "native-agent.json"), nativeAgentLaunchSchema) : null;
+  if (native && !native.ok) return native;
   await ensureDir(path.join(dir, "work"));
   await ensureDir(path.join(dir, "logs"));
   await appendJsonl(path.join(dir, "messages.jsonl"), {
@@ -169,6 +202,9 @@ export async function sendChat(
       resumeSessionId: session.data.nativeSessionId,
       lastMessagePath,
       mcpConfigPath: mcp.mcpConfigPath,
+      mcp: { command: mcp.command, args: mcp.args, env: {} },
+      nativeAgent: native?.data,
+      preparedWorkspace: session.data.preparedWorkspace,
     },
     path.join(dir, "logs"),
   );
@@ -184,6 +220,9 @@ export async function sendChat(
         resumeSessionId: session.data.nativeSessionId ?? turn.sessionId,
         lastMessagePath,
         mcpConfigPath: mcp.mcpConfigPath,
+        mcp: { command: mcp.command, args: mcp.args, env: {} },
+        nativeAgent: native?.data,
+        preparedWorkspace: session.data.preparedWorkspace,
       },
       path.join(dir, "logs"),
     );

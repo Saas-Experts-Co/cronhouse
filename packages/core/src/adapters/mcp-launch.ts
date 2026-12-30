@@ -100,7 +100,7 @@ export function tomlInline(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(tomlInline).join(", ")}]`;
   if (value && typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>).map(
-      ([k, v]) => `${k}=${tomlInline(v)}`,
+      ([k, v]) => `${JSON.stringify(k)}=${tomlInline(v)}`,
     );
     return `{${entries.join(", ")}}`;
   }

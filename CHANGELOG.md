@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Register native Codex and Claude agents in the workspace, and prepare each run with its agents, skills, and task inputs.
+- Require explicit acceptance of the unattended-access warning before installing the daemon.
+- Fix Git package launcher permissions and compatibility with current Codex and Claude runtimes.
+
 ## 0.1.1
 
 - Use Node's built-in SQLite for the default index, so install no longer needs Python or a C compiler.

@@ -50,9 +50,9 @@ function ok(id: number | string | null | undefined, result: unknown): void {
   writeMessage({ jsonrpc: "2.0", id, result });
 }
 
-function fail(id: number | string | null | undefined, message: string): void {
+function fail(id: number | string | null | undefined, message: string, code = -32601): void {
   if (id === undefined || id === null) return;
-  writeMessage({ jsonrpc: "2.0", id, error: { code: -32000, message } });
+  writeMessage({ jsonrpc: "2.0", id, error: { code, message } });
 }
 
 async function handle(msg: Rpc): Promise<void> {
@@ -61,7 +61,7 @@ async function handle(msg: Rpc): Promise<void> {
   if (method === "initialize") {
     const requested = (msg.params as { protocolVersion?: string } | undefined)?.protocolVersion;
     const protocolVersion =
-      requested === "2026-07-28" || requested === "2025-06-18" || requested === "2025-03-26" || requested === "2024-11-05"
+      requested === "2025-06-18" || requested === "2025-03-26" || requested === "2024-11-05"
         ? requested
         : "2025-06-18";
     ok(msg.id, {
@@ -71,7 +71,7 @@ async function handle(msg: Rpc): Promise<void> {
     });
     return;
   }
-  if (method === "discover" || method === "server/discover") {
+  if (method === "discover") {
     ok(msg.id, { supported_versions: ["2025-06-18", "2025-03-26", "2024-11-05"] });
     return;
   }

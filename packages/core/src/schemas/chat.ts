@@ -13,6 +13,8 @@ export const chatSessionSchema = z
     runtime: runtimeKindSchema.nullable(),
     model: z.string().nullable(),
     nativeSessionId: z.string().nullable(),
+    nativeAgent: z.object({ name: slugSchema }).strict().optional(),
+    preparedWorkspace: z.boolean().optional(),
     scope: z
       .object({
         taskId: uuidSchema.nullable(),

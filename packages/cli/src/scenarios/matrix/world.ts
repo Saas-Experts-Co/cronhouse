@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFileSync, existsSync, linkSync, readFileSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -249,7 +249,8 @@ export class World {
     const walk = async (rel: string): Promise<void> => {
       for (const entry of await readdir(this.file(rel), { withFileTypes: true })) {
         const next = path.join(rel, entry.name);
-        if (entry.isDirectory()) await walk(next);
+        if (entry.isSymbolicLink()) files[next] = `link:${await readlink(this.file(next))}`;
+        else if (entry.isDirectory()) await walk(next);
         else if (!/^(index\.sqlite.*|daemon\..*)$/.test(entry.name)) files[next] = await readFile(this.file(next), "base64");
       }
     };

@@ -11,7 +11,7 @@ import { failRun } from "../runtime/steps.js";
 import { completeSuccessfulRun } from "../runtime/complete.js";
 import { createProposal, listProposals, withdrawProposal } from "../runtime/proposals.js";
 import { loadRun, persistRun, runRootFromFile } from "../runtime/store.js";
-import { appendJsonl } from "../json-file.js";
+import { appendJsonl, readJsonFile } from "../json-file.js";
 import { acquireLock, releaseLock } from "../lockfile.js";
 import { getTask } from "../objects/tasks.js";
 import { secretList, secretResolve } from "../vault/tinyvault.js";
@@ -20,6 +20,7 @@ import { ok, type Result } from "../result.js";
 import { resolveInside } from "../safe-path.js";
 import { nowIso } from "../time.js";
 import type { Proposal } from "../schemas/proposal.js";
+import { nativeAgentLaunchSchema } from "../schemas/agent.js";
 
 const TURN_LIMIT = 40;
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -146,8 +147,12 @@ async function runWorkerLoop(
   const work = path.join(root, "work");
   const logs = path.join(root, "logs");
   const spec = adapterFor(startState.runtime);
+  const native = startState.nativeAgent ? await readJsonFile(path.join(root, "input", "native-agent.json"), nativeAgentLaunchSchema) : null;
+  if (native && !native.ok) {
+    await failRun(ctx, runId, { kind: "invalid_result", reason: native.error });
+    return ok({ id: runId, status: "failed" });
+  }
   const existing = await listProposals(ctx, { run: runId });
-  await stageStepSkill(ctx, work, currentStepSkillSlug(task.data, startState));
   const schemaPath = await writeResultSchema(work);
   const mcp = await writeMcpWorkspace(
     work,
@@ -186,7 +191,11 @@ async function runWorkerLoop(
 
     const latestTask = await getTask(ctx, task.data.id);
     if (latestTask.ok) {
-      await stageStepSkill(ctx, work, currentStepSkillSlug(latestTask.data, current.data.run));
+      const skill = await stageStepSkill(ctx, work, currentStepSkillSlug(latestTask.data, current.data.run), spec.runtime, Boolean(startState.nativeAgent));
+      if (!skill.ok) {
+        await failRun(ctx, runId, { kind: "invalid_result", reason: skill.error });
+        return ok({ id: runId, status: "failed" });
+      }
     }
     const lastMessagePath = path.join(logs, `last-message-${turns}.txt`);
     const turn = await runAdapterTurn(
@@ -199,6 +208,9 @@ async function runWorkerLoop(
         lastMessagePath,
         outputSchemaPath: schemaPath,
         mcpConfigPath: mcp.mcpConfigPath,
+        mcp: { command: mcp.command, args: mcp.args, env: {} },
+        nativeAgent: native?.data,
+        preparedWorkspace: Boolean(startState.nativeAgent),
       },
       logs,
       (event) => {

@@ -69,7 +69,7 @@ export function formatTaskRunDump(dump: TaskRunDump): string {
     "Staged context files are in this working directory (and also under ../input/context/). Read them. Quote identifiers from those files exactly. Do not invent rows. Do not print secret values. Call secrets_resolve to learn which vault holds a named secret.",
     "If a file the task requires is not in the working-directory file list, return status failure. Do not invent missing files.",
     "",
-    "Preserve saved work. Do not repeat completed or skipped subtasks or previously approved external actions. Mark the last subtask done with runs_setStep when its work is finished.",
+    "Preserve saved work. Do not repeat completed or skipped subtasks or previously approved external actions. Use runs_setStep for progress updates. When the last subtask's work is finished, return the success result with the report reference and completion evidence.",
   );
   lines.push("", "End a finished task, a confirmed failure, or unfinished work with the cronhouse_result JSON object as your last message.");
   lines.push("", taskCompletionInstructions());

@@ -192,11 +192,16 @@ async function daemon(w: World): Promise<void> {
   expectFail(refused, "system install", "invalid_object");
   assert.doesNotMatch(refused.stderr, /Warning/);
   assert.equal(calls().length, 0);
+  const unaccepted = await sh(w.ctx, ["daemon", "install"], { stdin: "I ACCEPT\n" });
+  expectFail(unaccepted, "install without explicit script acceptance", "risk_not_accepted");
+  assert.match(unaccepted.stderr, /WARNING  UNATTENDED AGENTS CAN ACCESS YOUR ACCOUNT'S FILES/);
+  assert.equal(calls().length, 0);
   // The person installing is told what agents can reach. The JSON on stdout stays clean.
-  const install = await sh(w.ctx, ["daemon", "install"]);
+  const acceptedInstall = ["daemon", "install", "--accept-risk"];
+  const install = await sh(w.ctx, acceptedInstall);
   const installed = expectOk<any>(install, "daemon install");
   assert.deepEqual(JSON.parse(install.stdout), installed);
-  assert.match(install.stderr, /Warning: agents run with full access to this computer/);
+  assert.match(install.stderr, /WARNING  UNATTENDED AGENTS CAN ACCESS YOUR ACCOUNT'S FILES/);
   const last = () => calls().map((c) => [c.name, ...c.args].join(" "));
   if (process.platform === "win32") {
     assert.equal(installed.method, "schtasks");
@@ -205,7 +210,7 @@ async function daemon(w: World): Promise<void> {
     assert.match(last()[1]!, /\/TN CronhouseWatchdog .* \/SC MINUTE \/MO 1$/);
     assert.ok(last()[0]!.includes(w.home));
     for (const name of ["CronhouseDaemon", "CronhouseWatchdog"]) {
-      await w.localFail(["daemon", "install"], "unavailable", { env: { FAKE_SYSTEM_FAIL: `/Create /TN ${name}` } });
+      await w.localFail(acceptedInstall, "unavailable", { env: { FAKE_SYSTEM_FAIL: `/Create /TN ${name}` } });
     }
     await w.local(["daemon", "uninstall"]);
     assert.match(last().at(-2)!, /\/Delete \/TN CronhouseDaemon \/F/);
@@ -214,7 +219,7 @@ async function daemon(w: World): Promise<void> {
     assert.equal(installed.method, "launchd");
     const plist = path.join(w.root, "Library", "LaunchAgents", "com.cronhouse.daemon.plist");
     assert.ok(readFileSync(plist, "utf8").includes(w.home));
-    await w.localFail(["daemon", "install"], "unavailable", { env: { FAKE_SYSTEM_FAIL: "bootstrap" } });
+    await w.localFail(acceptedInstall, "unavailable", { env: { FAKE_SYSTEM_FAIL: "bootstrap" } });
     await w.local(["daemon", "uninstall"]);
     assert.equal(existsSync(plist), false);
   } else {
@@ -224,13 +229,13 @@ async function daemon(w: World): Promise<void> {
     assert.ok(last().includes("systemctl --user enable --now cronhouse-watchdog.timer"));
     const noSystemd = { env: { FAKE_SYSTEM_FAIL: "systemctl --user status" } };
     await writeFile(path.join(w.root, "fake", "crontab.txt"), "0 1 * * * backup\n* * * * * cronhouse daemon ensure\n", "utf8");
-    assert.equal((await w.local(["daemon", "install"], noSystemd)).method, "crontab");
+    assert.equal((await w.local(acceptedInstall, noSystemd)).method, "crontab");
     const table = () => readFileSync(path.join(w.root, "fake", "crontab.txt"), "utf8");
     assert.match(table(), /^0 1 \* \* \* backup\n\* \* \* \* \* .* daemon ensure --home .* # cronhouse-watchdog\n$/);
     await w.local(["daemon", "uninstall"]);
     assert.equal(table(), "0 1 * * * backup\n");
     await rm(path.join(w.root, "fake", "crontab.txt"));
-    await w.localFail(["daemon", "install"], "unavailable", { env: { FAKE_SYSTEM_FAIL: "systemctl --user status|crontab -" } });
+    await w.localFail(acceptedInstall, "unavailable", { env: { FAKE_SYSTEM_FAIL: "systemctl --user status|crontab -" } });
   }
 }
 

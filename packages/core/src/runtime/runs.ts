@@ -12,7 +12,9 @@ import { resolveModel } from "./model.js";
 import { fanOutNotice } from "./notices.js";
 import { hasInflightRun, loadRun } from "./store.js";
 import { resolveInside } from "../safe-path.js";
-import { agentDir, projectAssetsDir, runDir, taskPath } from "../paths.js";
+import { homePaths, projectAssetsDir, runDir, taskPath } from "../paths.js";
+import { loadNativeDefinition } from "./agent-defs.js";
+import { prepareRuntimeWorkspace } from "./workspace.js";
 
 export async function startRun(
   ctx: Ctx,
@@ -34,10 +36,15 @@ export async function startRun(
   if (!agentRes.ok) return agentRes;
   const agent = agentRes.data;
   if (agent.status !== "active") return err("conflict", `Agent is ${agent.status}`);
+  if (!agent.isGlobal && !agent.projectSlugs.includes(task.projectSlug)) {
+    return err("forbidden", `Agent ${agent.slug} is not available in project ${task.projectSlug}`);
+  }
   if (await hasInflightRun(ctx, task.id)) return err("conflict", "Task already has an in-flight run");
 
   const runtime = agent.runtime === "both" ? "codex" : agent.runtime;
-  const model = resolveModel({ invocationModel: opts.model, task, agent });
+  const selected = await loadNativeDefinition(homePaths(ctx.home).workspace, agent, runtime);
+  if (!selected.ok) return selected;
+  const model = resolveModel({ invocationModel: opts.model, task, agent: { ...agent, model: selected.data.model } });
   const now = nowIso();
   const id = newId();
   const fromStep = opts.fromStep ?? null;
@@ -50,12 +57,12 @@ export async function startRun(
   await ensureDir(path.join(dir, "logs"));
   await ensureDir(path.join(dir, "proposals"));
 
-  const seed = path.join(agentDir(ctx.home, agent.slug), "workspace");
-  try {
-    await cp(seed, path.join(dir, "work"), { recursive: true, force: true });
-  } catch {
-    /* agent workspace may be empty */
-  }
+  const prepared = await prepareRuntimeWorkspace(ctx, path.join(dir, "work"), {
+    runtime, agent, project: task.projectSlug, channel: task.channelSlug, selected: selected.data,
+  });
+  if (!prepared.ok) return prepared;
+  const snapshot = await writeJsonFile(path.join(dir, "input", "native-agent.json"), selected.data.launch);
+  if (!snapshot.ok) return snapshot;
 
   const run: Run = {
     id,
@@ -65,6 +72,7 @@ export async function startRun(
     connectionId: runtime,
     model,
     nativeSessionId: null,
+    nativeAgent: { name: selected.data.launch.name },
     currentStepId: fromStep ?? task.subtasks[0]?.id ?? null,
     startedAt: now,
     finishedAt: null,
@@ -93,6 +101,7 @@ export async function startRun(
     project_slug: task.projectSlug,
     model,
     runtime,
+    native_agent: selected.data.launch.name,
     outcome_kind: task.outcomeKind,
     outcome_destination: task.outcomeDestination,
     resume_from_step_id: opts.fromStep ?? null,

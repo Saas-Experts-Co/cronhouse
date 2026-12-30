@@ -83,6 +83,8 @@ crh channel create --slug operations --label Operations
 crh asset put default stock.csv --file stock.csv
 ```
 
+Shared agents created by `crh` appear in the home's `workspace/.codex/agents/` or `workspace/.claude/agents/` directory, depending on the runtime. Open that workspace in the native CLI to discover its shared agents and skills. With an existing native definition in that directory, use `crh agent create` with `--codex-definition filename.toml` or `--claude-definition filename.md` to register it. A task run prepares its own work directory with the assigned definition, available skills, and task inputs.
+
 ### Create and run the task
 
 Save this task as `stock-check.json`. It uses the sample inventory you just loaded.
@@ -124,7 +126,7 @@ Proposal review pauses the cronhouse workflow. The agent subprocess still runs w
 
 ## Schedule the same work
 
-Start the daemon in a separate terminal to try background scheduling. For ongoing use, `daemon install` registers it with the OS and warns you what agents can reach on that computer. `crh` or `cronhouse` must already be on the scheduler's PATH.
+Start the daemon in a separate terminal to try background scheduling. For ongoing use, `crh daemon install` warns about unattended agent access before registering the daemon with the OS. Read it and type `I ACCEPT` to proceed. Press Enter to cancel. For scripts, use `--accept-risk` after reviewing the warning. `crh` or `cronhouse` must already be on the scheduler's PATH.
 
 ```sh
 crh daemon start --foreground

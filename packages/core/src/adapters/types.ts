@@ -1,3 +1,5 @@
+import type { NativeAgentLaunch } from "../schemas/agent.js";
+
 export type RuntimeKind = "codex" | "claude";
 
 export type AdapterMcp = {
@@ -16,6 +18,8 @@ export type AdapterStart = {
   outputSchemaPath?: string;
   mcpConfigPath?: string;
   mcp?: AdapterMcp;
+  nativeAgent?: NativeAgentLaunch;
+  preparedWorkspace?: boolean;
 };
 
 export type AdapterSpec = {

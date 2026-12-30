@@ -1,15 +1,16 @@
-import { access, cp, readdir, readFile, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, cp, lstat, readlink, readdir, readFile, rename, rm, symlink, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { Ctx } from "../context.js";
 import { listDirs } from "../fs-list.js";
 import { newId } from "../ids.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
-import { agentDir, skillDir, skillPath } from "../paths.js";
+import { homePaths, skillDir, skillPath } from "../paths.js";
 import { defined, err, ok, type Result } from "../result.js";
 import { skillSchema, type Skill } from "../schemas/skill.js";
 import { slugSchema } from "../schemas/shared.js";
 import { nowIso } from "../time.js";
-import { listAgents } from "./agents.js";
+import type { RuntimeKind } from "../adapters/types.js";
 
 export async function listSkills(
   ctx: Ctx,
@@ -36,27 +37,46 @@ export async function getSkill(ctx: Ctx, slugOrId: string): Promise<Result<Skill
   return ok(found);
 }
 
-export async function copyRuntime(ctx: Ctx, skill: Skill): Promise<void> {
-  const src = skillDir(ctx.home, skill.slug);
-  const agents = await listAgents(ctx);
-  if (!agents.ok) return;
-  const targets = skill.agentSlug
-    ? agents.data.filter((a) => a.slug === skill.agentSlug)
-    : agents.data.filter((a) => a.status !== "retired");
-  for (const agent of targets) {
-    const ws = path.join(agentDir(ctx.home, agent.slug), "workspace");
-    if (skill.runtimes.includes("codex")) {
-      const dest = path.join(ws, ".agents", "skills", skill.slug);
-      await ensureDir(path.dirname(dest));
-      await rm(dest, { recursive: true, force: true });
-      if (skill.enabled) await cp(src, dest, { recursive: true });
+export function nativeSkillPath(work: string, runtime: RuntimeKind, slug: string): string {
+  return path.join(work, runtime === "codex" ? ".agents" : ".claude", "skills", slug);
+}
+
+export async function publishWorkspaceSkill(ctx: Ctx, skill: Skill, workspace?: string): Promise<void> {
+  if (!workspace) {
+    const root = homePaths(ctx.home).workspace;
+    const projects = await listDirs(path.join(root, "projects"));
+    await publishWorkspaceSkill(ctx, skill, root);
+    for (const project of projects) await publishWorkspaceSkill(ctx, skill, project);
+    return;
+  }
+  const src = path.resolve(skillDir(ctx.home, skill.slug));
+  for (const runtime of ["codex", "claude"] as const) {
+    const dest = nativeSkillPath(workspace, runtime, skill.slug);
+    const link = await readlink(dest).catch(() => null);
+    const owned = link !== null && path.resolve(path.dirname(dest), link.replace(/^\\\\\?\\/, "")) === src;
+    if (!link && skill.category === "house" && workspace === homePaths(ctx.home).workspace) {
+      const entries = (await lstat(dest).catch(() => null))?.isDirectory() ? await readdir(dest).catch(() => []) : [];
+      if (entries.length === 1 && entries[0] === "SKILL.md") {
+        const previous = await readFile(path.join(dest, "SKILL.md"), "utf8").catch(() => null);
+        const canonical = await readFile(path.join(src, "SKILL.md"), "utf8").catch(() => null);
+        if (previous !== null && previous === canonical) {
+          const history = path.join(workspace, ".cronhouse-legacy-skills");
+          await ensureDir(history);
+          await rename(dest, path.join(history, `${runtime}-${skill.slug}-${randomUUID()}`)).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+        }
+      }
     }
-    if (skill.runtimes.includes("claude")) {
-      const dest = path.join(ws, ".claude", "skills", skill.slug);
-      await ensureDir(path.dirname(dest));
-      await rm(dest, { recursive: true, force: true });
-      if (skill.enabled) await cp(src, dest, { recursive: true });
+    if (!skill.enabled || skill.agentSlug || skill.channelSlug || !skill.runtimes.includes(runtime)) {
+      if (owned) await unlink(dest).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      continue;
     }
+    if (owned) continue;
+    await ensureDir(path.dirname(dest));
+    await symlink(src, dest, "junction").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
   }
 }
 
@@ -103,7 +123,7 @@ export async function createSkill(
   };
   const written = await writeJsonFile(skillPath(ctx.home, skill.slug), skill);
   if (!written.ok) return written;
-  await copyRuntime(ctx, skill);
+  await publishWorkspaceSkill(ctx, skill);
   await ctx.index.upsert({
     id: skill.id,
     type: "skill",
@@ -159,7 +179,7 @@ export async function updateSkill(
   const next = parsed.data;
   const written = await writeJsonFile(skillPath(ctx.home, next.slug), next);
   if (!written.ok) return written;
-  await copyRuntime(ctx, next);
+  await publishWorkspaceSkill(ctx, next);
   return ok(next);
 }
 
@@ -182,7 +202,7 @@ export async function setSkillEnabled(ctx: Ctx, slugOrId: string, enabled: boole
   const next = { ...current.data, enabled, updatedAt: nowIso() };
   const written = await writeJsonFile(skillPath(ctx.home, next.slug), next);
   if (!written.ok) return written;
-  await copyRuntime(ctx, next);
+  await publishWorkspaceSkill(ctx, next);
   return ok(next);
 }
 
@@ -190,7 +210,7 @@ export async function removeSkill(ctx: Ctx, slugOrId: string): Promise<Result<{ 
   const current = await getSkill(ctx, slugOrId);
   if (!current.ok) return current;
   const disabled = { ...current.data, enabled: false };
-  await copyRuntime(ctx, disabled);
+  await publishWorkspaceSkill(ctx, disabled);
   await rm(skillDir(ctx.home, current.data.slug), { recursive: true, force: true });
   await ctx.index.remove(current.data.id);
   return ok({ id: current.data.id });

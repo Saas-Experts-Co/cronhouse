@@ -1,7 +1,10 @@
+import { createInterface } from "node:readline";
+import { err } from "@cronhouse/core";
 import { defineCommand } from "citty";
 import { homeArg, jsonArg, type CliArgs } from "../args.js";
 import { withApi } from "../home.js";
 import { printResult } from "../print.js";
+import { remoteUrl } from "../remote.js";
 
 export const runtime = defineCommand({
   meta: { name: "runtime", description: "Codex and Claude connections" },
@@ -52,12 +55,32 @@ export const schedule = defineCommand({
 });
 
 const INSTALL_WARNING = `
-Warning: agents run with full access to this computer under your account.
-Anyone who can start a task or chat through this daemon can have an agent read or change your files.
-By default the daemon accepts connections only from this computer. Before you change proxy.host to let
-others in, give the operator and project admin roles only to people you trust with this account.
-To undo this install, run: crh daemon uninstall
+======================================================================
+WARNING  UNATTENDED AGENTS CAN ACCESS YOUR ACCOUNT'S FILES
+======================================================================
+This installs a daemon that runs agents under your OS account without
+prompts for each action. Depending on the runtime, agents can read or
+change files anywhere your account can access, including credentials and
+files outside the run's work directory.
+
+Cronhouse project permissions cover its own tools. They do not restrict
+direct filesystem access by a runtime. Anyone allowed to start a task
+or chat can direct those agents. Grant access only to people you trust
+with this account, especially if you expose the proxy beyond localhost.
+======================================================================
 `;
+
+async function confirmDaemonInstall(): Promise<boolean> {
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  prompt.on("SIGINT", () => prompt.close());
+  process.stderr.write("Type I ACCEPT to install the daemon, or press Enter to cancel.\n> ");
+  try {
+    for await (const response of prompt) return response.trim() === "I ACCEPT";
+    return false;
+  } finally {
+    prompt.close();
+  }
+}
 
 export const daemon = defineCommand({
   meta: { name: "daemon", description: "Background worker" },
@@ -100,14 +123,29 @@ export const daemon = defineCommand({
       },
     }),
     install: defineCommand({
-      meta: { name: "install" },
-      args: { home: homeArg, json: jsonArg, system: { type: "boolean" } },
+      meta: { name: "install", description: "Register the daemon after accepting the unattended access warning" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        system: { type: "boolean" },
+        "accept-risk": { type: "boolean", description: "Accept the unattended agent access warning without a prompt" },
+      },
       async run({ args }: { args: CliArgs }) {
-        await withApi(args.home, Boolean(args.json), async (a) => {
-          const installed = await a.daemon.install({ system: Boolean(args.system) });
-          printResult(installed, Boolean(args.json));
-          // On stderr, so scripts that read --json still get clean output.
-          if (installed.ok) process.stderr.write(INSTALL_WARNING);
+        const json = Boolean(args.json);
+        if (remoteUrl()) return printResult(err("forbidden", "Daemon install only runs locally. Run it without --url or CRONHOUSE_URL."), json);
+        if (!args.system) {
+          process.stderr.write(INSTALL_WARNING);
+          if (args["accept-risk"] !== true) {
+            if (!process.stdin.isTTY || !process.stderr.isTTY) {
+              return printResult(err("risk_not_accepted", "Review the warning and rerun in a terminal or pass --accept-risk."), json);
+            }
+            if (!(await confirmDaemonInstall())) {
+              return printResult(err("risk_not_accepted", "Daemon installation cancelled."), json);
+            }
+          }
+        }
+        await withApi(args.home, json, async (a) => {
+          printResult(await a.daemon.install({ system: Boolean(args.system), acceptRisk: !args.system }), json);
         });
       },
     }),

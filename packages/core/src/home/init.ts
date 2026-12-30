@@ -34,8 +34,6 @@ secrets_resolve returns only which vault won (project or workspace). Never print
 End every task turn with a JSON object that includes "cronhouse_result": 1.
 `;
 
-const HOUSE_CLAUDE = HOUSE_AGENTS;
-
 export async function createHome(input: CreateHomeInput = {}): Promise<Result<CronhouseApi>> {
   const home = input.home || defaultHome();
   const existing = await readConfig(home);
@@ -67,8 +65,11 @@ export async function createHome(input: CreateHomeInput = {}): Promise<Result<Cr
   await ensureDir(p.notifications);
   await ensureDir(p.chats);
   await ensureDir(p.workspace);
-  await writeFile(path.join(p.workspace, "AGENTS.md"), HOUSE_AGENTS, "utf8");
-  await writeFile(path.join(p.workspace, "CLAUDE.md"), HOUSE_CLAUDE, "utf8");
+  for (const [file, text] of [["AGENTS.md", HOUSE_AGENTS], ["CLAUDE.md", "@AGENTS.md\n"]] as const) {
+    await writeFile(path.join(p.workspace, file), text, { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
   const { writeHouseAgentDefs } = await import("../runtime/agent-defs.js");
   await writeHouseAgentDefs(p.workspace);
 
@@ -128,5 +129,12 @@ export async function openHome(home?: string, actor?: Actor): Promise<Result<Cro
   await seedHouseSkills(ctx);
   const { writeHouseAgentDefs } = await import("../runtime/agent-defs.js");
   await writeHouseAgentDefs(homePaths(resolved).workspace);
+  const { migrateNativeAgents } = await import("../objects/agents.js");
+  await migrateNativeAgents(ctx);
+  const { listSkills, publishWorkspaceSkill } = await import("../objects/skills.js");
+  const skills = await listSkills(ctx);
+  if (skills.ok) for (const skill of skills.data) await publishWorkspaceSkill(ctx, skill, homePaths(resolved).workspace);
+  const { publishProjectWorkspaces } = await import("../runtime/workspace.js");
+  await publishProjectWorkspaces(ctx);
   return ok(bindApi(actor ? { ...ctx, actor } : ctx));
 }

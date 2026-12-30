@@ -266,6 +266,8 @@ export const ROUTES: Route[] = [
       model: opt,
       description: opt,
       instructions: opt,
+      codexDefinition: opt,
+      claudeDefinition: opt,
       global: bool,
       project: opt,
     }),

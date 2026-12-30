@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { block, OWNER, waitFor, type Group, type World } from "./world.js";
 
@@ -65,6 +65,9 @@ async function runs(w: World): Promise<void> {
   await w.local(["secret", "set", "TOKEN"], { stdin: "secret-value-9" });
   await w.local(["asset", "put", "docs", "brief.md", "--file", await w.write("brief.md", "Read me")]);
   const attached = await w.write("photo.png", "pixels");
+  const legacy = w.file("agents", "bot", "workspace");
+  mkdirSync(legacy, { recursive: true });
+  writeFileSync(path.join(legacy, "unrelated.txt"), "Do not stage me");
   // Agents name files either way. Files that are missing or outside the output folder are not recorded.
   const report = { kind: "report", reports: [{ path: "output/files/out.md" }, { path: "none.md", filename: "none.md" }, { path: "../../run.json" }, {}] };
 
@@ -101,6 +104,10 @@ async function runs(w: World): Promise<void> {
     },
   );
   assert.equal(runFile(w, plan).runtime, "codex");
+  assert.equal(runFile(w, plan).nativeAgent.name, "bot");
+  assert.equal(w.has(...plan.dir, "work", "unrelated.txt"), false);
+  assert.ok(w.has(...plan.dir, "work", ".codex", "agents", "bot.toml"));
+  assert.ok(w.has(...plan.dir, "work", ".agents", "skills", "task-writer", "SKILL.md"));
   const fail = await begin(
     w,
     "fail",
@@ -110,7 +117,7 @@ async function runs(w: World): Promise<void> {
   const noblock = await begin(w, "noblock", { turns: [{ say: "I forgot the format.", stdoutOnly: true }] });
   const toolfail = await begin(w, "toolfail", { turns: [{ tools: [{ name: "runs_fail", args: { reason: "Blocked by a captcha" } }] }] });
   const blocked = await begin(w, "blocked", {
-    turns: [{ lsp: true, garbage: true, rpc: ["tools/list", "ping", "discover", "nope"], say: "done" }],
+    turns: [{ lsp: true, garbage: true, rpc: ["tools/list", "ping", "discover", "server/discover", "nope"], say: "done" }],
     reviews: [{ ...APPROVED, verdict: "blocked", reason: "The source is offline" }],
   });
   const looped = await begin(w, "looped", { turns: [{ say: block({ status: "continue", outcome: null, completion: null }) }], analysis: { exit: 1 } });
@@ -156,6 +163,7 @@ async function runs(w: World): Promise<void> {
   const rpc = Object.fromEntries(w.log("calls").filter((c) => c.kind === "rpc").map((c) => [c.method, c.reply]));
   assert.ok(rpc["tools/list"].result.tools.some((t: any) => t.name === "runs_fail"));
   assert.ok(rpc.discover.result.supported_versions.length && rpc.nope.error);
+  assert.equal(rpc["server/discover"].error.code, -32601);
   const loop = await settle(w, looped, "failed");
   assert.deepEqual([loop.failureKind, loop.failureAnalysis.classification, loop.failureAnalysis.error], ["turn_limit", "loop", "analyzer exit 1"]);
   assert.equal(turnsOf(w, "looped").length, 40);

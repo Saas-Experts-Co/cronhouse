@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Group, World } from "./world.js";
 
 const slugs = (rows: any[]) => rows.map((r) => r.slug).sort();
@@ -18,13 +19,20 @@ async function agents(w: World): Promise<void> {
   );
   assert.deepEqual([row.type, row.title, row.status], ["agent", "Bot", "active"]);
   assert.equal(w.text("agents", "bot", "AGENTS.md"), "Quote ids.");
-  assert.match(w.text("agents", "bot", "workspace", "AGENTS.md"), /Quote ids\./);
-  assert.ok(w.has("agents", "bot", "workspace", ".agents", "skills", "task-writer", "SKILL.md"));
+  assert.match(w.text("workspace", ".codex", "agents", "bot.toml"), /Quote ids\./);
+  assert.ok(w.has("workspace", ".agents", "skills", "task-writer", "SKILL.md"));
+  assert.equal(w.has("workspace", ".claude", "agents", "bot.md"), false);
 
   const own = await w.ok(["agent", "create", "--name", "Docs bot", "--slug", "docs-bot", "--runtime", "claude", "--no-global", "--project", "docs"]);
+  assert.ok(w.has("workspace", "projects", "docs", ".claude", "agents", "docs-bot.md"));
+  assert.ok(w.has("workspace", "projects", "docs", ".codex", "agents", "bot.toml"));
+  assert.ok(w.has("workspace", "projects", "docs", ".agents", "skills", "task-writer", "SKILL.md"));
+  assert.equal(w.has("workspace", ".claude", "agents", "docs-bot.md"), false);
   assert.deepEqual([w.json("agents", "docs-bot", "agent.json").isGlobal, w.json("agents", "docs-bot", "agent.json").projectSlugs], [false, ["docs"]]);
   assert.equal((await w.row(own.id))!.project_slug, "docs");
   await w.ok(["agent", "create", "--name", "Either", "--slug", "either", "--runtime", "both"]);
+  assert.ok(w.has("workspace", ".codex", "agents", "either.toml"));
+  assert.ok(w.has("workspace", ".claude", "agents", "either.md"));
 
   assert.deepEqual(await w.ok(["agent", "get", "bot"]), file);
   assert.deepEqual(slugs(await w.ok(["agent", "list"])), ["bot", "docs-bot", "either"]);
@@ -55,6 +63,29 @@ async function agents(w: World): Promise<void> {
   await w.gone(bot.id, "agents", "bot");
   await w.ok(["agent", "delete", "docs-bot", "--force"]);
   await w.gone(own.id, "agents", "docs-bot");
+  assert.equal(w.has("workspace", ".codex", "agents", "bot.toml"), false);
+
+  const template = 'name = "native"\ndescription = "Existing workspace agent"\ndeveloper_instructions = "Keep this native definition."\n';
+  const custom = ["workspace", ".codex", "agents", "custom.toml"];
+  writeFileSync(w.file(...custom), template);
+  const adopted = await w.ok(["agent", "create", "--name", "Adopted", "--slug", "adopted", "--runtime", "codex", "--codex-definition", "custom.toml"]);
+  assert.equal(adopted.nativeDefinitions.codex.name, "native");
+  await w.ok(["agent", "update", "adopted", "--description", "Changed metadata"]);
+  await w.ok(["agent", "retire", "adopted"]);
+  assert.equal(w.text(...custom), template);
+
+  const legacy = await w.ok(["agent", "create", "--name", "Legacy", "--slug", "legacy", "--runtime", "codex"]);
+  delete legacy.nativeDefinitions;
+  const legacyFolder = w.file("agents", "legacy", "workspace");
+  mkdirSync(legacyFolder, { recursive: true });
+  writeFileSync(path.join(legacyFolder, "AGENTS.md"), "Keep my old custom instructions.");
+  writeFileSync(w.file("agents", "legacy", "agent.json"), JSON.stringify(legacy));
+  rmSync(w.file("workspace", ".codex", "agents", "legacy.toml"));
+  const migrated = await w.local(["agent", "get", "legacy"]);
+  assert.equal(migrated.id, legacy.id);
+  assert.equal(migrated.nativeDefinitions.codex.name, "legacy");
+  assert.match(w.text("workspace", ".codex", "agents", "legacy.toml"), /Keep my old custom instructions/);
+  assert.deepEqual(await w.local(["agent", "get", "legacy"]), migrated);
 }
 
 async function skills(w: World): Promise<void> {
@@ -62,19 +93,20 @@ async function skills(w: World): Promise<void> {
   await w.ok(["agent", "create", "--name", "Other", "--slug", "other", "--runtime", "both"]);
   const pack = path.dirname(await w.write("pack/SKILL.md", "# Check stock\n"));
   await w.write("pack/scripts/run.mjs", "console.log(1)\n");
-  const copy = (agent: string, tool: string, slug: string) => w.has("agents", agent, "workspace", tool, "skills", slug, "SKILL.md");
+  const sharedFile = (tool: string, slug: string) => w.has("workspace", tool, "skills", slug, "SKILL.md");
 
   const shared = await w.ok(["skill", "create", "--slug", "stock", "--name", "Stock", "--dir", pack]);
   const { file, row } = await w.stored(shared.id, "skills", "stock", "skill.json");
   assert.deepEqual([file.runtimes, file.agentSlug, file.enabled, row.status], [["codex"], null, true, "enabled"]);
   assert.equal(w.text("skills", "stock", "scripts", "run.mjs"), "console.log(1)\n");
-  assert.deepEqual([copy("bot", ".agents", "stock"), copy("bot", ".claude", "stock"), copy("other", ".agents", "stock")], [true, false, true]);
+  assert.deepEqual([sharedFile(".agents", "stock"), sharedFile(".claude", "stock")], [true, false]);
+  assert.equal(w.has("agents", "bot", "workspace", ".agents", "skills", "stock"), false);
 
   await w.ok(["channel", "create", "--slug", "ops", "--label", "Ops"]);
   const own = await w.ok(["skill", "create", "--slug", "own", "--name", "Own", "--dir", pack, "--runtime", "codex,claude", "--agent", "bot", "--channel", "ops"]);
   const owned = await w.stored(own.id, "skills", "own", "skill.json");
   assert.deepEqual([owned.file.runtimes, owned.file.agentSlug, owned.file.channelSlug, owned.row.channel_slug], [["codex", "claude"], "bot", "ops", "ops"]);
-  assert.deepEqual([copy("bot", ".claude", "own"), copy("other", ".claude", "own")], [true, false]);
+  assert.equal(sharedFile(".claude", "own"), false);
 
   const got = await w.ok(["skill", "get", "stock"]);
   assert.deepEqual(got, file);
@@ -88,12 +120,12 @@ async function skills(w: World): Promise<void> {
   assert.deepEqual(await listed("--runtime", "claude"), ["own"]);
   await w.ok(["skill", "disable", "stock"]);
   assert.equal(w.json("skills", "stock", "skill.json").enabled, false);
-  assert.equal(copy("bot", ".agents", "stock"), false);
+  assert.equal(sharedFile(".agents", "stock"), false);
   assert.deepEqual(await listed("--enabled"), ["own"]);
   assert.deepEqual(await listed("--no-enabled"), ["stock"]);
   await w.ok(["skill", "enable", "stock"]);
   assert.equal(w.json("skills", "stock", "skill.json").enabled, true);
-  assert.equal(copy("bot", ".agents", "stock"), true);
+  assert.equal(sharedFile(".agents", "stock"), true);
 
   const empty = path.dirname(await w.write("empty/readme.txt", "x"));
   const loose = path.dirname(await w.write("loose/SKILL.md", "x"));
@@ -109,7 +141,7 @@ async function skills(w: World): Promise<void> {
   });
   await w.ok(["skill", "delete", "stock"]);
   await w.gone(shared.id, "skills", "stock");
-  assert.equal(copy("bot", ".agents", "stock"), false);
+  assert.equal(sharedFile(".agents", "stock"), false);
 }
 
 async function tasks(w: World): Promise<void> {

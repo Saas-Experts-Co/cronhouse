@@ -229,7 +229,8 @@ export async function runAdapterTurn(
   if (child.pid) await writeFile(pidFile, `${child.pid}\n`, "utf8");
   const stdoutLog = createWriteStream(path.join(logsDir, "stdout.log"), { flags: "a" });
   const stderrLog = createWriteStream(path.join(logsDir, "stderr.log"), { flags: "a" });
-  stderrLog.write(`spawn ${resolved.command} ${JSON.stringify([...resolved.prefixArgs, ...spec.argv(opts)])}\n`);
+  const loggedArgs = spec.argv(opts).map((arg) => arg.startsWith("developer_instructions=") ? "developer_instructions=[redacted]" : arg);
+  stderrLog.write(`spawn ${resolved.command} ${JSON.stringify([...resolved.prefixArgs, ...loggedArgs])}\n`);
   let stdout = "";
   let stderr = "";
   let sessionId: string | null = null;

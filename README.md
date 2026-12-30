@@ -51,6 +51,12 @@ The example uses Codex to review a sample inventory and pauses before reporting 
 
 Before installing from GitHub, make sure Node.js 22, npm, and Git are installed and that `node`, `npm`, and `git` are on your PATH.
 
+If a prebuilt SQLite binding is unavailable for your platform and Node.js version, npm needs Python 3, `make`, and a C/C++ compiler to build it. On Alpine, run the following command first.
+
+```sh
+apk add --no-cache python3 build-base
+```
+
 ```sh
 npm install -g 'github:Saas-Experts-Co/cronhouse#v0.1.0'
 crh init

@@ -1,0 +1,39 @@
+{
+  "name": "cronhouse",
+  "version": "0.1.1",
+  "description": "Task and workflow management with a local daemon and HTTPS API",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "cronhouse": "./dist/cli/bin.js",
+    "crh": "./dist/cli/bin.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "imports": {
+    "#cronhouse/core": "./dist/core/index.js",
+    "#cronhouse/proxy": "./dist/proxy/index.js",
+    "#cronhouse/proxy/client": "./dist/proxy/client.js"
+  },
+  "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.32",
+    "@better-auth/utils": "^0.5.3",
+    "@hono/node-server": "^1.19.20",
+    "better-auth": "^1.7.32",
+    "citty": "^0.1.6",
+    "croner": "^9.1.0",
+    "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.4",
+    "hono": "^4.13.28",
+    "jose": "^6.3.1",
+    "kysely": "^0.28.21",
+    "postgres": "^3.4.7",
+    "selfsigned": "^5.5.0",
+    "zod": "^4.6.7"
+  }
+}

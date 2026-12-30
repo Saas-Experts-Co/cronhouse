@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.2
+
 - Register native Codex and Claude agents in the workspace, and prepare each run with its agents, skills, and task inputs.
 - Require explicit acceptance of the unattended-access warning before installing the daemon.
 - Fix Git package launcher permissions and compatibility with current Codex and Claude runtimes.

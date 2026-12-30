@@ -214,6 +214,7 @@ try {
   try {
     Invoke-Checked { git init } "git init of the install package failed."
     Invoke-Checked { git add . } "git add of the install package failed."
+    Invoke-Checked { git add --chmod=+x -- dist/cli/bin.js } "Could not mark the CLI launcher executable in Git."
     Invoke-Checked {
       git commit -m "Package cronhouse $Tag for npm installation from Git"
     } "git commit of the install package failed. Set user.name and user.email in your global git config."

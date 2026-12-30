@@ -266,8 +266,8 @@ export const report = defineCommand({
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
           const rec = await a.reports.get(String(args.id));
-          if (rec.ok && args.out) await a.reports.copyFiles(String(args.id), args.out);
-          printResult(rec, Boolean(args.json));
+          const copied = rec.ok && args.out ? await a.reports.copyFiles(String(args.id), args.out) : null;
+          printResult(copied && !copied.ok ? copied : rec, Boolean(args.json));
         });
       },
     }),

@@ -1,4 +1,4 @@
-/** Strip script/style/handlers. Reimplemented for Cronhouse; do not import OpenClaw plugins. */
+/** Strip script/style/handlers. */
 export function sanitizeProposalHtml(html: string): string {
   return html
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")

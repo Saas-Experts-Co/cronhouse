@@ -2,7 +2,7 @@ import type { Ctx } from "../context.js";
 import { getTask } from "../objects/tasks.js";
 import { ok, type Result } from "../result.js";
 import { startRun } from "../runtime/runs.js";
-import { hasInflightRun } from "../runtime/store.js";
+import { hasInflightRun, hasRunSince } from "../runtime/store.js";
 import { nextFireAt } from "./next-fire.js";
 import { nowIso } from "../time.js";
 
@@ -35,6 +35,8 @@ export async function scheduleTick(ctx: Ctx): Promise<Result<{ started: string[]
     if (task.data.cronExpression) continue;
     if (!task.data.dueDate) continue;
     if (task.data.dueDate > now) continue;
+    // A due date starts a task once. Without this, every tick would start a finished or failed task again.
+    if (task.data.status === "done" || (await hasRunSince(ctx, task.data.id, task.data.dueDate))) continue;
     const inflight = await hasInflightRun(ctx, task.data.id);
     if (inflight) continue;
     const run = await startRun(ctx, task.data.id);

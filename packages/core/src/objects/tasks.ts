@@ -71,9 +71,9 @@ export async function createTask(ctx: Ctx, input: TaskCreateInput): Promise<Resu
   const merged = overlay(input.body ?? {}, input);
   const title = merged.title?.trim();
   if (!title) return err("invalid_object", "title is required");
-  const projectSlug = merged.projectSlug || "default";
-  const project = await getProject(ctx, projectSlug);
-  if (!project.ok) return err("not_found", `Project not found: ${projectSlug}`);
+  const project = await getProject(ctx, merged.projectSlug || "default");
+  if (!project.ok) return project;
+  const projectSlug = project.data.slug;
   if (merged.assignedToUserSlug && merged.assignedAgentSlug) {
     return err("invalid_object", "Assign a user or an agent, not both");
   }
@@ -88,7 +88,7 @@ export async function createTask(ctx: Ctx, input: TaskCreateInput): Promise<Resu
     channelStageId: merged.channelStageId ?? null,
     tagSlugs: merged.tagSlugs ?? [],
     projectSlug,
-    createdByUserSlug: merged.createdByUserSlug ?? null,
+    createdByUserSlug: ctx.actor?.slug ?? merged.createdByUserSlug ?? null,
     assignedToUserSlug: merged.assignedToUserSlug ?? null,
     assignedAgentSlug: merged.assignedAgentSlug ?? null,
     cronExpression: merged.cronExpression ?? null,
@@ -215,7 +215,17 @@ export type TaskUpdateInput = TaskCreateInput & {
 export async function updateTask(ctx: Ctx, id: string, input: TaskUpdateInput): Promise<Result<Task>> {
   const current = await getTask(ctx, id);
   if (!current.ok) return current;
-  let next: Task = { ...current.data, ...overlay(input.body ?? {}, input), updatedAt: nowIso() };
+  const project = input.project ?? input.body?.projectSlug;
+  // Identity fields come from the stored task. A body that names a project is a move, handled below.
+  let next: Task = {
+    ...current.data,
+    ...overlay(input.body ?? {}, input),
+    id: current.data.id,
+    projectSlug: current.data.projectSlug,
+    createdAt: current.data.createdAt,
+    createdByUserSlug: current.data.createdByUserSlug,
+    updatedAt: nowIso(),
+  };
   if (input.status) next.status = input.status;
   if (input.stage) next.channelStageId = input.stage;
   if (input.priority !== undefined) next.priority = input.priority;
@@ -225,31 +235,25 @@ export async function updateTask(ctx: Ctx, id: string, input: TaskUpdateInput): 
     if (input.replaceSubtasks) {
       next.subtasks = normalizeSubtasks(input.body.subtasks as Task["subtasks"]);
     } else {
-      const byId = new Map(next.subtasks.map((s) => [s.id, s]));
+      // Merge into the stored list. next.subtasks is already the body's own array here.
+      const byId = new Map(current.data.subtasks.map((s) => [s.id, s]));
       for (const item of input.body.subtasks) {
-        if (item.id && byId.has(item.id)) {
-          byId.set(item.id, { ...byId.get(item.id)!, ...item } as Subtask);
-        } else {
-          next.subtasks.push(
-            normalizeSubtasks([{ ...(item as Subtask), title: item.title }])[0]!,
-          );
-        }
+        const subtaskId = item.id || newId();
+        byId.set(subtaskId, { ...byId.get(subtaskId), ...item, id: subtaskId } as Subtask);
       }
-      if (input.removeSubtaskIds?.length) {
-        next.subtasks = next.subtasks.filter((s) => !input.removeSubtaskIds!.includes(s.id));
-      }
-      next.subtasks = normalizeSubtasks(next.subtasks);
+      for (const removed of input.removeSubtaskIds ?? []) byId.delete(removed);
+      next.subtasks = normalizeSubtasks([...byId.values()]);
     }
   }
-  if (input.project && input.project !== current.data.projectSlug) {
-    const dest = await getProject(ctx, input.project);
-    if (!dest.ok) return dest;
+  const dest = project ? await getProject(ctx, project) : null;
+  if (dest && !dest.ok) return dest;
+  if (dest && dest.data.slug !== current.data.projectSlug) {
     const from = taskDir(ctx.home, current.data.projectSlug, current.data.id);
-    const to = taskDir(ctx.home, input.project, current.data.id);
+    const to = taskDir(ctx.home, dest.data.slug, current.data.id);
     const { rename } = await import("node:fs/promises");
     await ensureDir(path.dirname(to));
     await rename(from, to);
-    next.projectSlug = input.project;
+    next.projectSlug = dest.data.slug;
   }
   const saved = await persistTask(ctx, next);
   if (!saved.ok) return saved;

@@ -21,6 +21,9 @@ export function homePaths(home: string) {
     chats: path.join(home, "chats"),
     workspace: path.join(home, "workspace"),
     daemonLock: path.join(home, "daemon.lock"),
+    daemonStop: path.join(home, "daemon.stop"),
+    proxyKey: path.join(home, "certs", "proxy.key"),
+    proxyCert: path.join(home, "certs", "proxy.crt"),
   };
 }
 
@@ -42,6 +45,10 @@ export function projectDir(home: string, slug: string): string {
 
 export function projectPath(home: string, slug: string): string {
   return path.join(projectDir(home, slug), "project.json");
+}
+
+export function projectAccessPath(home: string, slug: string): string {
+  return path.join(projectDir(home, slug), "access.json");
 }
 
 export function projectAssetsDir(home: string, slug: string): string {

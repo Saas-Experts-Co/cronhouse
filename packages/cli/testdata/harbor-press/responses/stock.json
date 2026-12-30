@@ -1,0 +1,23 @@
+{
+  "needs": ["stock.csv"],
+  "turns": [
+    {
+      "tools": [
+        { "name": "runs_setPlan", "args": { "steps": [{ "label": "List SKUs below reorder" }] } },
+        { "name": "reports_write", "args": { "filename": "skus.md", "body": "SKU-104: 3 on hand, reorder at 10\nSKU-221: 0 on hand, reorder at 5\n" } }
+      ],
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "Two SKUs are below reorder: SKU-104 and SKU-221.",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [{ "path": "output/files/skus.md", "filename": "skus.md" }] },
+        "completion": {
+          "requirements": [{ "requirement": "List SKUs below reorder", "status": "complete", "evidence": "skus.md" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

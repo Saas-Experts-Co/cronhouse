@@ -89,6 +89,7 @@ export async function suggestTaskFromTranscript(
     {
       cwd: path.join(dir, "work"),
       model: session.data.model,
+      lastMessagePath: path.join(dir, "logs", "suggest-task-last.txt"),
       prompt: [
         skill,
         "Available agents (use slug as assigned_agent_id only when the transcript assigns automation):",

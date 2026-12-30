@@ -1,6 +1,8 @@
-import { and, asc, eq, like, lte, sql } from "drizzle-orm";
+import { and, asc, eq, ilike, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { AUTH_PG_SQL, createAuthStore, type AuthDb } from "./auth-store.js";
+import * as authSchema from "./auth.pg.schema.js";
 import * as schema from "./pg.schema.js";
 import type { ListQuery, ObjectRow, SearchIndex } from "./types.js";
 
@@ -59,11 +61,16 @@ function fromRow(row: typeof schema.objects.$inferSelect): ObjectRow {
 }
 
 export async function openPostgresIndex(url: string): Promise<SearchIndex> {
-  const client = postgres(url, { max: 4 });
+  // The default prints "already exists, skipping" to stdout, which breaks --json.
+  const client = postgres(url, { max: 4, onnotice: () => undefined });
   await client.unsafe(INIT_SQL);
+  await client.unsafe(AUTH_PG_SQL);
   const db = drizzle(client, { schema });
+  const authDb: AuthDb = { provider: "pg", db: drizzle(client, { schema: authSchema }), schema: authSchema };
 
   return {
+    auth: createAuthStore(authDb),
+    authDb,
     async upsert(row) {
       await db
         .insert(schema.objects)
@@ -113,7 +120,8 @@ export async function openPostgresIndex(url: string): Promise<SearchIndex> {
       if (query.channelSlug) filters.push(eq(schema.objects.channelSlug, query.channelSlug));
       if (query.projectSlug) filters.push(eq(schema.objects.projectSlug, query.projectSlug));
       if (!query.includeDeleted) filters.push(eq(schema.objects.isDeleted, false));
-      if (query.search) filters.push(like(schema.objects.title, `%${query.search}%`));
+      // Ignores case, as SQLite does.
+      if (query.search) filters.push(ilike(schema.objects.title, `%${query.search}%`));
       if (query.assignee) {
         const [kind, slug] = query.assignee.split(":");
         if (kind && slug) {

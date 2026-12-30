@@ -18,7 +18,7 @@ export type TaskRunDump = {
   }>;
 };
 
-/** Person-readable first-turn dump. Port of BoastOS formatTaskRunDump, Cronhouse-named. */
+/** Person-readable first-turn dump. */
 export function formatTaskRunDump(dump: TaskRunDump): string {
   const lines = [
     "Cronhouse task",

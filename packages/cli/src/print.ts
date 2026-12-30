@@ -34,16 +34,23 @@ function formatRow(row: unknown): string {
     const id = o.id ?? o.slug ?? "";
     const title = o.title ?? o.name ?? o.label ?? o.slug ?? "";
     const status = o.status ? ` [${o.status}]` : "";
-    return `${String(id)}  ${String(title)}${status}`;
+    if (id !== "" || title !== "") return `${String(id)}  ${String(title)}${status}`.trimEnd();
+    return Object.entries(o)
+      .map(([k, v]) => `${k}: ${v !== null && typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+      .join("\n");
   }
   return String(row);
 }
 
-export async function readStdinJson(): Promise<unknown | undefined> {
-  if (process.stdin.isTTY) return undefined;
+export async function readStdinText(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  const text = Buffer.concat(chunks).toString("utf8").trim();
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+export async function readStdinJson(): Promise<unknown | undefined> {
+  if (process.stdin.isTTY) return undefined;
+  const text = (await readStdinText()).trim();
   if (!text) return undefined;
   return JSON.parse(text) as unknown;
 }

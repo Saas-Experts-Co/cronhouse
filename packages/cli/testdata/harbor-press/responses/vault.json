@@ -1,0 +1,22 @@
+{
+  "turns": [
+    {
+      "tools": [
+        { "name": "runs_setPlan", "args": { "steps": [{ "label": "Find which vault has the token" }] } },
+        { "name": "secrets_resolve", "args": { "name": "DUMMY_TOKEN" } }
+      ],
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "$LAST.found",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [] },
+        "completion": {
+          "requirements": [{ "requirement": "Name the vault", "status": "complete", "evidence": "secrets_resolve" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

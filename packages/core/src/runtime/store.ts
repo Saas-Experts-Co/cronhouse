@@ -48,14 +48,21 @@ export async function appendRunEvent(
   });
 }
 
-export async function hasInflightRun(ctx: Ctx, taskId: string): Promise<boolean> {
+async function runRowsOf(ctx: Ctx, taskId: string) {
   const rows = await ctx.index.list({ type: "run" });
-  const needle = `/tasks/${taskId}/`;
-  return rows.some((r) => {
-    const normalized = r.path.replaceAll("\\", "/");
-    return (
-      normalized.includes(needle) &&
-      ["planning", "running", "paused", "needs_review"].includes(r.status ?? "")
-    );
-  });
+  return rows.filter((r) => r.path.replaceAll("\\", "/").includes(`/tasks/${taskId}/`));
+}
+
+export async function hasInflightRun(ctx: Ctx, taskId: string): Promise<boolean> {
+  const rows = await runRowsOf(ctx, taskId);
+  return rows.some((r) => ["planning", "running", "paused", "needs_review"].includes(r.status ?? ""));
+}
+
+/** Whether the task has run, however it ended, since the given time. */
+export async function hasRunSince(ctx: Ctx, taskId: string, since: string): Promise<boolean> {
+  for (const row of await runRowsOf(ctx, taskId)) {
+    const run = await readJsonFile(row.path, runSchema);
+    if (run.ok && Date.parse(run.data.createdAt) >= Date.parse(since)) return true;
+  }
+  return false;
 }

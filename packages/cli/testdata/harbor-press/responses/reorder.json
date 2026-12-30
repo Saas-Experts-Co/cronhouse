@@ -1,0 +1,31 @@
+{
+  "needs": ["stock.csv"],
+  "turns": [
+    {
+      "tools": [
+        {
+          "name": "proposals_create",
+          "args": {
+            "kind": "html_form",
+            "prompt": "Approve these SKUs for the exceptions report?",
+            "html": "<form><label><input type=\"checkbox\" name=\"SKU-104\" checked> SKU-104 Harbor tote</label><label><input type=\"checkbox\" name=\"SKU-221\" checked> SKU-221 Press kit folder</label></form>"
+          }
+        }
+      ]
+    },
+    {
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "Approved exceptions: SKU-104 and SKU-221. No orders were placed.",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [] },
+        "completion": {
+          "requirements": [{ "requirement": "List only the approved SKUs", "status": "complete", "evidence": "The approved form" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

@@ -229,6 +229,7 @@ async function resolveProposal(
     ...current.data,
     ...extra,
     status,
+    resolvedByUserSlug: ctx.actor?.slug ?? null,
     resolvedAt: status === "redo_requested" ? null : now,
   });
   if (!next.ok) return next;

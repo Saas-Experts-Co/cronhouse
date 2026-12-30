@@ -27,6 +27,13 @@ export const installationConfigSchema = z
         workspaceDir: z.string().min(1),
       })
       .strict(),
+    proxy: z
+      .object({
+        host: z.string().min(1),
+        port: z.number().int().min(0).max(65535),
+      })
+      .strict()
+      .optional(),
     email: z
       .object({
         from: z.string().min(1),
@@ -39,3 +46,6 @@ export const installationConfigSchema = z
   .strict();
 
 export type InstallationConfig = z.infer<typeof installationConfigSchema>;
+
+/** Used when config.json has no proxy section. */
+export const DEFAULT_PROXY = { host: "127.0.0.1", port: 8743 };

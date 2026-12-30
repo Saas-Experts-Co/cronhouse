@@ -5,8 +5,9 @@ import { listDirs } from "../fs-list.js";
 import { newId } from "../ids.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
 import { agentDir, skillDir, skillPath } from "../paths.js";
-import { err, ok, type Result } from "../result.js";
+import { defined, err, ok, type Result } from "../result.js";
 import { skillSchema, type Skill } from "../schemas/skill.js";
+import { slugSchema } from "../schemas/shared.js";
 import { nowIso } from "../time.js";
 import { listAgents } from "./agents.js";
 
@@ -70,10 +71,12 @@ export async function createSkill(
     channel?: string;
   },
 ): Promise<Result<Skill>> {
+  if (!slugSchema.safeParse(input.slug).success) return err("invalid_object", `Invalid slug: ${input.slug}`);
   const exists = await getSkill(ctx, input.slug);
   if (exists.ok) return err("conflict", `Skill exists: ${input.slug}`);
   const dest = skillDir(ctx.home, input.slug);
-  const rootFiles = await readdir(input.dir);
+  const rootFiles = await readdir(input.dir).catch(() => null);
+  if (!rootFiles) return err("invalid_object", `Not a folder: ${input.dir}`);
   if (!rootFiles.includes("SKILL.md")) return err("invalid_object", "Skill package must include SKILL.md");
   const blocked = rootFiles.filter((n) => /\.(js|mjs|cjs|ts|sh|ps1)$/i.test(n));
   if (blocked.length) {
@@ -151,7 +154,9 @@ export async function updateSkill(
 ): Promise<Result<Skill>> {
   const current = await getSkill(ctx, slugOrId);
   if (!current.ok) return current;
-  const next = { ...current.data, ...patch, updatedAt: nowIso() };
+  const parsed = skillSchema.safeParse({ ...current.data, ...defined(patch), updatedAt: nowIso() });
+  if (!parsed.success) return err("invalid_object", parsed.error.message);
+  const next = parsed.data;
   const written = await writeJsonFile(skillPath(ctx.home, next.slug), next);
   if (!written.ok) return written;
   await copyRuntime(ctx, next);

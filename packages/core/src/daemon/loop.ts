@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { homePaths } from "../paths.js";
 import type { Ctx } from "../context.js";
@@ -11,18 +13,28 @@ import { flushNotificationEmail } from "../runtime/email.js";
 import { analyzeQueuedFailures } from "../runtime/failure-analysis.js";
 import { startRunWorker } from "../worker/run-worker.js";
 import { nowIso } from "../time.js";
+import { selfCommand } from "./self-command.js";
 import { loadRun, persistRun } from "../runtime/store.js";
 import { getTask } from "../objects/tasks.js";
 import { listNotifications, removeNotification } from "../runtime/notifications.js";
 
 const TICK_MS = 15_000;
+const STOP_POLL_MS = 250;
+const STOP_WAIT_MS = 10_000;
 const STALL_MS = 15 * 60 * 1000;
 const DRIVER_LOST_MS = 2 * 60 * 1000;
 const CHECK_IN_MS = 5 * 60 * 1000;
 const NOTICE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export async function daemonStatus(ctx: Ctx): Promise<
-  Result<{ running: boolean; pid: number | null; lastTickAt: string | null; inFlight: number }>
+  Result<{
+    running: boolean;
+    pid: number | null;
+    lastTickAt: string | null;
+    inFlight: number;
+    listenUrl: string | null;
+    certFingerprint: string | null;
+  }>
 > {
   const lock = await readLock(homePaths(ctx.home).daemonLock);
   const runs = await listRuns(ctx);
@@ -35,6 +47,8 @@ export async function daemonStatus(ctx: Ctx): Promise<
     pid: running ? lock?.pid ?? null : null,
     lastTickAt: lock?.lastTickAt ?? null,
     inFlight,
+    listenUrl: running ? lock?.listenUrl ?? null : null,
+    certFingerprint: running ? lock?.certFingerprint ?? null : null,
   });
 }
 
@@ -48,47 +62,84 @@ export async function daemonEnsure(ctx: Ctx): Promise<Result<{ started: boolean;
 
 export async function daemonStart(
   ctx: Ctx,
-  opts: { foreground?: boolean; background?: boolean } = {},
+  opts: { foreground?: boolean; background?: boolean; afterLock?: (ctx: Ctx) => Promise<Result<DaemonListener>> } = {},
 ): Promise<Result<{ started: boolean; pid: number }>> {
   if (!opts.foreground) return spawnDetached(ctx);
-  const lockFile = homePaths(ctx.home).daemonLock;
-  const locked = await acquireLock(lockFile, "daemon");
+  const p = homePaths(ctx.home);
+  const locked = await acquireLock(p.daemonLock, "daemon");
   if (!locked.ok) return locked;
-  await loop(ctx, lockFile);
+  await rm(p.daemonStop, { force: true });
+  let listener: DaemonListener | null = null;
+  if (opts.afterLock) {
+    const started = await opts.afterLock(ctx);
+    if (!started.ok) {
+      await releaseLock(p.daemonLock);
+      return started;
+    }
+    listener = started.data;
+    await touchLock(p.daemonLock, { listenUrl: listener.listenUrl, certFingerprint: listener.certFingerprint });
+  }
+  await loop(ctx, p.daemonLock, listener);
   return ok({ started: true, pid: process.pid });
 }
 
-function spawnDetached(ctx: Ctx): Result<{ started: boolean; pid: number }> {
-  const bin = process.env.CRONHOUSE_BIN || "cronhouse";
-  const child = spawn(bin, ["daemon", "start", "--foreground", "--home", ctx.home], {
+/** Core does not know about the proxy package. The CLI passes in whatever the daemon should host. */
+export type DaemonListener = { listenUrl: string; certFingerprint: string; close: () => Promise<void> };
+
+async function spawnDetached(ctx: Ctx): Promise<Result<{ started: boolean; pid: number }>> {
+  const [command, ...prefix] = selfCommand();
+  const child = spawn(command!, [...prefix, "daemon", "start", "--foreground", "--home", ctx.home], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,
   });
+  const failed = await new Promise<Error | null>((resolve) => {
+    child.once("spawn", () => resolve(null));
+    child.once("error", resolve);
+  });
+  if (failed) return err("unavailable", `Could not start the daemon: ${failed.message}`);
   child.unref();
   return ok({ started: true, pid: child.pid ?? 0 });
 }
 
 export async function daemonStop(ctx: Ctx): Promise<Result<{ stopped: boolean }>> {
-  const lockFile = homePaths(ctx.home).daemonLock;
-  const lock = await readLock(lockFile);
+  const p = homePaths(ctx.home);
+  const lock = await readLock(p.daemonLock);
   if (lock && pidAlive(lock.pid) && lock.pid !== process.pid) {
-    try {
-      process.kill(lock.pid, "SIGTERM");
-    } catch {
-      return err("unavailable", `Could not stop pid ${lock.pid}`);
+    // Windows has no catchable SIGTERM, so ask first and only then kill.
+    await writeFile(p.daemonStop, `${lock.pid}\n`, "utf8");
+    const deadline = Date.now() + STOP_WAIT_MS;
+    while (pidAlive(lock.pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    if (pidAlive(lock.pid)) {
+      try {
+        process.kill(lock.pid, "SIGTERM");
+      } catch {
+        return err("unavailable", `Could not stop pid ${lock.pid}`);
+      }
     }
+    await rm(p.daemonStop, { force: true });
   }
-  await releaseLock(lockFile);
+  await releaseLock(p.daemonLock);
   return ok({ stopped: true });
 }
 
-async function loop(ctx: Ctx, lockFile: string): Promise<void> {
+async function loop(ctx: Ctx, lockFile: string, listener: DaemonListener | null): Promise<void> {
+  let stopping = false;
   const stop = () => {
-    void releaseLock(lockFile).then(() => process.exit(0));
+    if (stopping) return;
+    stopping = true;
+    void (async () => {
+      await listener?.close().catch(() => undefined);
+      await releaseLock(lockFile);
+      process.exit(0);
+    })();
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  const stopFile = homePaths(ctx.home).daemonStop;
+  setInterval(() => {
+    if (existsSync(stopFile)) stop();
+  }, STOP_POLL_MS);
   while (true) {
     await scheduleTick(ctx);
     await watchdogStuckRuns(ctx);
@@ -108,14 +159,19 @@ async function loop(ctx: Ctx, lockFile: string): Promise<void> {
       const driverAlive = Boolean(lock && pidAlive(lock.pid));
       if (driverAlive) continue;
       if (run.waitingCheckIn && Number.isFinite(age) && age >= CHECK_IN_MS) {
-        void startRunWorker(ctx, run.id);
+        drive(ctx, run.id);
         continue;
       }
-      if (!run.nativeSessionId || run.resumeRequestedAt) void startRunWorker(ctx, run.id);
+      if (!run.nativeSessionId || run.resumeRequestedAt) drive(ctx, run.id);
     }
     await touchLock(lockFile, { lastTickAt: nowIso() });
     await new Promise((r) => setTimeout(r, TICK_MS));
   }
+}
+
+/** The daemon also serves the API, so one broken run must not end it. The watchdog picks the run up later. */
+function drive(ctx: Ctx, runId: string): void {
+  startRunWorker(ctx, runId).catch(() => undefined);
 }
 
 export async function watchdogStuckRuns(ctx: Ctx): Promise<void> {
@@ -142,7 +198,9 @@ export async function watchdogStuckRuns(ctx: Ctx): Promise<void> {
       }
       continue;
     }
-    if (age >= DRIVER_LOST_MS && (run.status === "running" || run.status === "planning")) {
+    // A run waiting for a check-in, or already asked to resume, has no driver on purpose.
+    const waiting = run.waitingCheckIn || run.resumeRequestedAt;
+    if (age >= DRIVER_LOST_MS && !waiting && (run.status === "running" || run.status === "planning")) {
       const stepKey = run.currentStepId ?? "run";
       const resumes = { ...(run.interruptedResumes ?? {}) };
       if ((resumes[stepKey] ?? 0) >= 1) {

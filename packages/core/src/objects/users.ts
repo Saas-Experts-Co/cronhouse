@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import { hashPassword } from "@better-auth/utils/password";
 import type { Ctx } from "../context.js";
 import { newId } from "../ids.js";
 import { readJsonFile, writeJsonFile } from "../json-file.js";
@@ -44,12 +45,14 @@ export async function getUser(ctx: Ctx, slugOrId: string): Promise<Result<User>>
 
 export async function createUser(
   ctx: Ctx,
-  input: { email: string; slug: string; name?: string; role?: Role; avatarUrl?: string },
+  input: { email: string; slug: string; name?: string; role?: Role; avatarUrl?: string; password?: string },
 ): Promise<Result<User>> {
   const existing = await listUsers(ctx);
   if (!existing.ok) return existing;
   if (existing.data.some((u) => u.slug === input.slug)) return err("conflict", `Slug in use: ${input.slug}`);
-  if (existing.data.some((u) => u.email === input.email)) return err("conflict", `Email in use: ${input.email}`);
+  if (await emailInUse(ctx, existing.data, input.email)) return err("conflict", `Email in use: ${input.email}`);
+  const badPassword = input.password === undefined ? null : passwordProblem(input.password);
+  if (badPassword) return err("invalid_object", badPassword);
   const now = nowIso();
   const user: User = {
     id: newId(),
@@ -80,7 +83,41 @@ export async function createUser(
     updatedAt: now,
     isDeleted: false,
   });
+  await ctx.index.auth.save(parsed.data);
+  if (input.password !== undefined) {
+    await ctx.index.auth.setPassword(parsed.data.id, await hashPassword(input.password));
+  }
   return ok(parsed.data);
+}
+
+function passwordProblem(password: string): string | null {
+  if (password.length < 8) return "Password must be at least 8 characters";
+  if (password.length > 128) return "Password must be at most 128 characters";
+  return null;
+}
+
+async function emailInUse(ctx: Ctx, users: User[], email: string, exceptId?: string): Promise<boolean> {
+  const wanted = email.trim().toLowerCase();
+  if (users.some((u) => u.id !== exceptId && u.email.toLowerCase() === wanted)) return true;
+  const row = await ctx.index.auth.findByEmail(wanted);
+  return Boolean(row && row.id !== exceptId);
+}
+
+/** Sets or replaces a password and signs the person out everywhere. The hash is stored only in the database. */
+export async function setUserPassword(
+  ctx: Ctx,
+  slugOrId: string,
+  password: string,
+): Promise<Result<{ id: string; slug: string }>> {
+  const current = await getUser(ctx, slugOrId);
+  if (!current.ok) return current;
+  const problem = passwordProblem(password);
+  if (problem) return err("invalid_object", problem);
+  // People created before sign-in existed have no row yet.
+  await ctx.index.auth.save(current.data);
+  await ctx.index.auth.setPassword(current.data.id, await hashPassword(password));
+  await ctx.index.auth.endSessions(current.data.id);
+  return ok({ id: current.data.id, slug: current.data.slug });
 }
 
 export async function updateUser(
@@ -90,9 +127,24 @@ export async function updateUser(
 ): Promise<Result<User>> {
   const current = await getUser(ctx, slugOrId);
   if (!current.ok) return current;
-  const next: User = { ...current.data, ...patch, updatedAt: nowIso() };
+  const next: User = {
+    ...current.data,
+    email: patch.email ?? current.data.email,
+    name: patch.name !== undefined ? patch.name : current.data.name,
+    role: patch.role ?? current.data.role,
+    avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : current.data.avatarUrl,
+    disabled: patch.disabled ?? current.data.disabled,
+    updatedAt: nowIso(),
+  };
   const parsed = userSchema.safeParse(next);
   if (!parsed.success) return err("invalid_object", parsed.error.message);
+  if (parsed.data.email !== current.data.email) {
+    const everyone = await listUsers(ctx);
+    if (!everyone.ok) return everyone;
+    if (await emailInUse(ctx, everyone.data, parsed.data.email, current.data.id)) {
+      return err("conflict", `Email in use: ${parsed.data.email}`);
+    }
+  }
   const owners = (await listUsers(ctx, { role: "owner" })).ok
     ? ((await listUsers(ctx, { role: "owner" })) as { ok: true; data: User[] }).data
     : [];
@@ -119,6 +171,8 @@ export async function updateUser(
     updatedAt: parsed.data.updatedAt,
     isDeleted: false,
   });
+  await ctx.index.auth.save(parsed.data);
+  if (parsed.data.disabled) await ctx.index.auth.endSessions(parsed.data.id);
   return ok(parsed.data);
 }
 
@@ -138,6 +192,10 @@ export async function removeUser(ctx: Ctx, slugOrId: string, force = false): Pro
   if (open.length && !force) {
     return err("conflict", "User is assigned to open tasks. Pass force to clear assignees.");
   }
+  const { dropUserGrants } = await import("./access.js");
+  const dropped = await dropUserGrants(ctx, current.data.slug);
+  if (!dropped.ok) return dropped;
+  await ctx.index.auth.remove(current.data.id);
   const { rm } = await import("node:fs/promises");
   await rm(userPath(ctx.home, current.data.slug), { force: true });
   await ctx.index.remove(current.data.id);

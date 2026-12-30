@@ -37,7 +37,7 @@ export async function startChat(
     id: newId(),
     title: input.title ?? null,
     mode: input.plan ? "plan" : "agent",
-    userSlug: null,
+    userSlug: ctx.actor?.slug ?? null,
     agentSlug: input.agent ?? input.agentSlug ?? null,
     runtime,
     model: input.model ?? (runtime === "codex" ? "gpt-5.6-luna" : null),
@@ -133,6 +133,8 @@ export async function sendChat(
     CRONHOUSE_CHAT_ID: session.data.id,
     CRONHOUSE_CHAT_MODE: session.data.mode,
   };
+  // The chat's tools act as the person who sent the message, not with full access.
+  if (ctx.actor) env.CRONHOUSE_ACTOR = JSON.stringify(ctx.actor);
   if (process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin) {
     env.CRONHOUSE_TVAULT_BIN = process.env.CRONHOUSE_TVAULT_BIN || ctx.config.vault.bin;
   }

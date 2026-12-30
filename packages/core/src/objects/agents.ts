@@ -5,8 +5,9 @@ import { listDirs } from "../fs-list.js";
 import { newId } from "../ids.js";
 import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
 import { agentDir, agentPath } from "../paths.js";
-import { err, ok, type Result } from "../result.js";
+import { defined, err, ok, type Result } from "../result.js";
 import { agentSchema, type Agent } from "../schemas/agent.js";
+import { slugSchema } from "../schemas/shared.js";
 import { nowIso } from "../time.js";
 
 export async function listAgents(
@@ -48,6 +49,7 @@ export async function createAgent(
     project?: string;
   },
 ): Promise<Result<Agent>> {
+  if (!slugSchema.safeParse(input.slug).success) return err("invalid_object", `Invalid slug: ${input.slug}`);
   const exists = await getAgent(ctx, input.slug);
   if (exists.ok) return err("conflict", `Agent exists: ${input.slug}`);
   const all = await listAgents(ctx);
@@ -136,7 +138,9 @@ export async function updateAgent(
 ): Promise<Result<Agent>> {
   const current = await getAgent(ctx, slugOrId);
   if (!current.ok) return current;
-  const next = { ...current.data, ...patch, updatedAt: nowIso() };
+  const next: Agent = { ...current.data, ...defined(patch), updatedAt: nowIso() };
+  const valid = agentSchema.safeParse(next);
+  if (!valid.success) return err("invalid_object", valid.error.message);
   if (patch.instructions !== undefined) {
     await writeFile(path.join(agentDir(ctx.home, next.slug), "AGENTS.md"), next.instructions ?? "", "utf8");
     const { writeNativeAgentDefs } = await import("../runtime/agent-defs.js");

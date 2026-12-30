@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "tools": [{ "name": "tasks_create", "args": { "title": "Thank a subscriber", "project": "harbor-press" } }],
+      "say": "Draft only: { \"title\": \"Thank a subscriber\", \"description\": \"Send a short thank-you note.\" }"
+    }
+  ]
+}

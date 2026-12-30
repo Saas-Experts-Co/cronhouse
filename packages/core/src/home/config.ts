@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { installationConfigSchema, type InstallationConfig } from "../schemas/config.js";
+import { DEFAULT_PROXY, installationConfigSchema, type InstallationConfig } from "../schemas/config.js";
 import { writeJsonFile } from "../json-file.js";
 import { defaultHome, homePaths } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
@@ -35,6 +35,8 @@ const ALLOWED = new Set([
   "vault.workspaceDir",
   "email.from",
   "email.apiKey",
+  "proxy.host",
+  "proxy.port",
 ]);
 
 export async function setConfigKey(home: string, key: string, value: string): Promise<Result<InstallationConfig>> {
@@ -61,6 +63,10 @@ export async function setConfigKey(home: string, key: string, value: string): Pr
     next.email = { from: value, apiKey: next.email?.apiKey || "unset" };
   } else if (key === "email.apiKey") {
     next.email = { from: next.email?.from || "cronhouse@localhost", apiKey: value };
+  } else if (key === "proxy.host") {
+    next.proxy = { ...DEFAULT_PROXY, ...next.proxy, host: value };
+  } else if (key === "proxy.port") {
+    next.proxy = { ...DEFAULT_PROXY, ...next.proxy, port: value.trim() ? Number(value) : Number.NaN };
   }
   const parsed = installationConfigSchema.safeParse(next);
   if (!parsed.success) return err("invalid_config", parsed.error.message);

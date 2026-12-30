@@ -88,6 +88,16 @@ export function isRetryableAdapterError(message: string): boolean {
   return /429|too many requests|exceeded retry limit|rate limit/i.test(message);
 }
 
+function listedReports(raw: unknown): Array<{ path: string; filename: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item: { path?: unknown; filename?: unknown } | null) => {
+    if (typeof item?.path !== "string" || !item.path.trim()) return [];
+    const file = item.path.replaceAll("\\", "/");
+    const filename = typeof item.filename === "string" && item.filename.trim() ? item.filename : path.posix.basename(file);
+    return [{ path: file, filename }];
+  });
+}
+
 export function coerceResultBlock(raw: unknown): ResultBlock | null {
   if (!raw || typeof raw !== "object") return null;
   const rec = raw as Record<string, unknown>;
@@ -121,7 +131,7 @@ export function coerceResultBlock(raw: unknown): ResultBlock | null {
           kind: rawOutcome?.kind === "proposal" ? "proposal" : "report",
           reports: outcomePath
             ? [{ path: outcomePath, filename: outcomePath.split("/").pop() ?? outcomePath }]
-            : [],
+            : listedReports(rawOutcome?.reports),
         }
       : null;
   const parsed = resultBlockSchema.safeParse({
@@ -171,11 +181,21 @@ export function extractResultBlock(text: string): ResultBlock | null {
   return null;
 }
 
+/** Claude ends a turn with a result event. It has no option to write the last message to a file, as Codex does. */
+function finalTextFromEvent(event: unknown): string {
+  const rec = event as { type?: unknown; result?: unknown } | null;
+  return rec?.type === "result" && typeof rec.result === "string" ? rec.result : "";
+}
+
 export function textFromEvent(event: unknown): string {
   if (typeof event === "string") return event;
   if (!event || typeof event !== "object") return "";
   const rec = event as Record<string, unknown>;
-  const item = rec.item && typeof rec.item === "object" ? (rec.item as Record<string, unknown>) : rec;
+  const final = finalTextFromEvent(event);
+  if (final) return final;
+  // Claude wraps each assistant message in a message field.
+  const inner = rec.item ?? (rec.type === "assistant" ? rec.message : null);
+  const item = inner && typeof inner === "object" ? (inner as Record<string, unknown>) : rec;
   if (typeof item.text === "string") return item.text;
   if (typeof rec.text === "string") return rec.text;
   if (typeof rec.message === "string") return rec.message;
@@ -215,6 +235,7 @@ export async function runAdapterTurn(
   let sessionId: string | null = null;
   let result: ResultBlock | null = null;
   let agentText = "";
+  let finalText = "";
   let buffer = "";
 
   const consider = (text: string) => {
@@ -241,6 +262,7 @@ export async function runAdapterTurn(
         const parsed = resultBlockSchema.safeParse(event);
         if (parsed.success) result = parsed.data;
         consider(textFromEvent(event));
+        finalText = finalTextFromEvent(event) || finalText;
         onEvent?.(event);
       } catch {
         consider(trimmed);
@@ -277,6 +299,7 @@ export async function runAdapterTurn(
       lastMessage = "";
     }
   }
+  if (!lastMessage) lastMessage = finalText;
   if (!result) result = extractResultBlock(lastMessage);
   if (!result) result = extractResultBlock(agentText);
   if (!result) result = extractResultBlock(stdout);

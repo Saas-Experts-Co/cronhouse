@@ -29,7 +29,7 @@ if (existsSync(envPath)) {
   }
 }
 
-const bin = path.join(srcRoot, "packages", "cronhouse", "dist", "bin.js");
+const bin = path.join(srcRoot, "dist", "cronhouse", "bin.js");
 const child = spawn(process.execPath, [bin, ...process.argv.slice(2)], {
   stdio: "inherit",
   env: process.env,

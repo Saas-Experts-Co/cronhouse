@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
+import { makeTempDir } from "./scenarios/exec.js";
 import { runHarborScenarios } from "./scenarios/run.js";
 
-test("Harbor Press suite is CLI end-to-end, reports, and destroys the home", { timeout: 10_800_000 }, async () => {
-  const out = await mkdtemp(path.join(os.tmpdir(), "cronhouse-harbor-evidence-"));
+test("Harbor Press suite is CLI end-to-end, reports, and destroys the home", { timeout: 600_000 }, async () => {
+  const out = await makeTempDir("cronhouse-harbor-evidence-");
   try {
     const result = await runHarborScenarios({ out });
     assert.equal(

@@ -1,9 +1,29 @@
-import { writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { cp, mkdir, writeFile } from "node:fs/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { expectOk, sh, type SuiteCtx } from "./exec.js";
 
 const FIXTURES = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../testdata/harbor-press");
+export const BIN = path.resolve(fileURLToPath(new URL("../../../../dist/cronhouse/bin.js", import.meta.url)));
+export const STUBS = path.resolve(fileURLToPath(new URL("../../testdata/stubs", import.meta.url)));
+
+/** Runs the built CLI with a stand-in agent and no network. The agent reads its answers from `<fake>/scripts`. */
+export async function standIns(fake: string): Promise<{ bin: string; env: Record<string, string | undefined> }> {
+  await mkdir(path.join(fake, "scripts"), { recursive: true });
+  const runtime = path.join(STUBS, "runtime.mjs");
+  return {
+    bin: BIN,
+    env: {
+      FAKE_DIR: fake,
+      CRONHOUSE_CODEX_BIN: runtime,
+      CRONHOUSE_CLAUDE_BIN: runtime,
+      // Every process is offline from the start, so no test can reach SendGrid or Google.
+      NODE_OPTIONS: `--import ${pathToFileURL(path.join(STUBS, "network.mjs")).href}`,
+      // Node sets this for tests, and core skips completion review and failure analysis when it is present.
+      NODE_TEST_CONTEXT: undefined,
+    },
+  };
+}
 
 const TVAULT_STUB = `#!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -44,15 +64,21 @@ process.stderr.write("usage: tvault-stub list|set|get|delete\\n");
 process.exit(1);
 `;
 
+export async function writeVaultStub(dir: string): Promise<string> {
+  const file = path.join(dir, "tvault-stub.mjs");
+  await writeFile(file, TVAULT_STUB, "utf8");
+  return file;
+}
+
 export function fixturePath(...parts: string[]): string {
   return path.join(FIXTURES, ...parts);
 }
 
 export async function setupHarborWorld(ctx: SuiteCtx): Promise<void> {
+  await cp(fixturePath("responses"), path.join(ctx.env!.FAKE_DIR!, "scripts"), { recursive: true });
   expectOk(await sh(ctx, ["init", "--force", "--runtimes", "codex"]), "init");
 
-  const vaultStub = path.join(ctx.home, "tvault-stub.mjs");
-  await writeFile(vaultStub, TVAULT_STUB, "utf8");
+  const vaultStub = await writeVaultStub(ctx.home);
   ctx.vaultStub = vaultStub;
   expectOk(await sh(ctx, ["config", "set", "vault.bin", vaultStub]), "config set vault.bin");
 

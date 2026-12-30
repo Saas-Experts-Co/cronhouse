@@ -1,8 +1,9 @@
-import { createHome } from "@cronhouse/core";
+import { createHome, err } from "@cronhouse/core";
 import { defineCommand } from "citty";
 import { homeArg, jsonArg, type CliArgs } from "../args.js";
 import { withApi } from "../home.js";
 import { printResult } from "../print.js";
+import { remoteUrl } from "../remote.js";
 
 export const init = defineCommand({
   meta: { name: "init", description: "Create a Cronhouse home" },
@@ -15,6 +16,10 @@ export const init = defineCommand({
     json: jsonArg,
   },
   async run({ args }: { args: CliArgs }) {
+    if (remoteUrl()) {
+      printResult(err("forbidden", "init only runs locally. Run it without --url or CRONHOUSE_URL."), Boolean(args.json));
+      return;
+    }
     const result = await createHome({
       home: args.home,
       driver: args.driver === "postgres" ? "postgres" : "sqlite",
@@ -48,7 +53,7 @@ export const config = defineCommand({
   subCommands: {
     get: defineCommand({
       meta: { name: "get" },
-      args: { home: homeArg, json: jsonArg, key: { type: "positional" } },
+      args: { home: homeArg, json: jsonArg, key: { type: "positional", required: false } },
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(await a.getConfig(args.key ? String(args.key) : undefined), Boolean(args.json));

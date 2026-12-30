@@ -51,6 +51,14 @@ export const schedule = defineCommand({
   },
 });
 
+const INSTALL_WARNING = `
+Warning: agents run with full access to this computer under your account.
+Anyone who can start a task or chat through this daemon can have an agent read or change your files.
+By default the daemon accepts connections only from this computer. Before you change proxy.host to let
+others in, give the operator and project admin roles only to people you trust with this account.
+To undo this install, run: crh daemon uninstall
+`;
+
 export const daemon = defineCommand({
   meta: { name: "daemon", description: "Background worker" },
   subCommands: {
@@ -59,7 +67,8 @@ export const daemon = defineCommand({
       args: { home: homeArg, json: jsonArg, foreground: { type: "boolean" } },
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
-          printResult(await a.daemon.start({ foreground: Boolean(args.foreground) }), Boolean(args.json));
+          const afterLock = args.foreground ? (await import("@cronhouse/proxy")).startProxy : undefined;
+          printResult(await a.daemon.start({ foreground: Boolean(args.foreground), afterLock }), Boolean(args.json));
         });
       },
     }),
@@ -95,7 +104,10 @@ export const daemon = defineCommand({
       args: { home: homeArg, json: jsonArg, system: { type: "boolean" } },
       async run({ args }: { args: CliArgs }) {
         await withApi(args.home, Boolean(args.json), async (a) => {
-          printResult(await a.daemon.install({ system: Boolean(args.system) }), Boolean(args.json));
+          const installed = await a.daemon.install({ system: Boolean(args.system) });
+          printResult(installed, Boolean(args.json));
+          // On stderr, so scripts that read --json still get clean output.
+          if (installed.ok) process.stderr.write(INSTALL_WARNING);
         });
       },
     }),

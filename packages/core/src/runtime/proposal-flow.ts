@@ -1,4 +1,4 @@
-/** Port of BoastOS taskRunProposalFlow. Pure rules, no I/O. */
+/** Proposal rules. Pure, no I/O. */
 
 export type OutcomeKind = "proposal" | "report";
 

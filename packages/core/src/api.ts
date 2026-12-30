@@ -1,4 +1,6 @@
 import type { Ctx } from "./context.js";
+import { ok, type Result } from "./result.js";
+import { scopeApi } from "./scope.js";
 import { getConfig, setConfigKey, writeConfig } from "./home/config.js";
 import { doctor } from "./home/doctor.js";
 import { rebuildIndex } from "./index-db/rebuild.js";
@@ -7,6 +9,7 @@ import {
   getUser,
   listUsers,
   removeUser,
+  setUserPassword,
   updateUser,
 } from "./objects/users.js";
 import {
@@ -34,6 +37,7 @@ import {
   removeProject,
   updateProject,
 } from "./objects/projects.js";
+import { getProjectAccess, grantProjectAccess, revokeProjectAccess } from "./objects/access.js";
 import {
   getAsset,
   listAssets,
@@ -109,14 +113,20 @@ import { daemonInstall, daemonUninstall } from "./daemon/install.js";
 import { startRunWorker } from "./worker/run-worker.js";
 import { secretList, secretRemove, secretResolve, secretSet } from "./vault/tinyvault.js";
 
-export function bindApi(ctx: Ctx) {
+/** An operator or viewer gets the scoped API. Everyone else gets the full one. */
+export function bindApi(ctx: Ctx): CronhouseApi {
+  const api = bindFullApi(ctx);
+  return ctx.actor && ctx.actor.role !== "owner" ? scopeApi(api, ctx, ctx.actor) : api;
+}
+
+function bindFullApi(ctx: Ctx) {
   return {
     ctx,
     getConfig: (key?: string) => getConfig(ctx.home, key),
     setConfig: (config: typeof ctx.config) => writeConfig(ctx.home, config),
     setConfigKey: (key: string, value: string) => setConfigKey(ctx.home, key, value),
     rebuildIndex: () => rebuildIndex(ctx),
-    indexStatus: async () => ({ ok: true as const, data: await ctx.index.counts() }),
+    indexStatus: async (): Promise<Result<Record<string, number>>> => ok(await ctx.index.counts()),
     doctor: () => doctor(ctx),
     users: {
       list: (q?: Parameters<typeof listUsers>[1]) => listUsers(ctx, q),
@@ -124,6 +134,7 @@ export function bindApi(ctx: Ctx) {
       create: (input: Parameters<typeof createUser>[1]) => createUser(ctx, input),
       update: (id: string, patch: Parameters<typeof updateUser>[2]) => updateUser(ctx, id, patch),
       remove: (id: string, force?: boolean) => removeUser(ctx, id, force),
+      setPassword: (id: string, password: string) => setUserPassword(ctx, id, password),
     },
     secrets: {
       list: (opts?: Parameters<typeof secretList>[1]) => secretList(ctx, opts),
@@ -158,6 +169,9 @@ export function bindApi(ctx: Ctx) {
       create: (input: Parameters<typeof createProject>[1]) => createProject(ctx, input),
       update: (id: string, patch: Parameters<typeof updateProject>[2]) => updateProject(ctx, id, patch),
       remove: (id: string, force?: boolean) => removeProject(ctx, id, force),
+      access: (id: string) => getProjectAccess(ctx, id),
+      grant: (id: string, input: Parameters<typeof grantProjectAccess>[2]) => grantProjectAccess(ctx, id, input),
+      revoke: (id: string, userSlug: string) => revokeProjectAccess(ctx, id, userSlug),
     },
     assets: {
       list: (project: string, prefix?: string) => listAssets(ctx, project, prefix),
@@ -268,4 +282,4 @@ export function bindApi(ctx: Ctx) {
   };
 }
 
-export type CronhouseApi = ReturnType<typeof bindApi>;
+export type CronhouseApi = ReturnType<typeof bindFullApi>;

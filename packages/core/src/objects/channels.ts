@@ -4,7 +4,7 @@ import { listJsonFiles } from "../fs-list.js";
 import { newId } from "../ids.js";
 import { readJsonFile, writeJsonFile } from "../json-file.js";
 import { channelPath } from "../paths.js";
-import { err, ok, type Result } from "../result.js";
+import { defined, err, ok, type Result } from "../result.js";
 import {
   channelSchema,
   type Channel,
@@ -112,7 +112,7 @@ export async function updateChannel(
 ): Promise<Result<Channel>> {
   const current = await getChannel(ctx, slugOrId);
   if (!current.ok) return current;
-  return persistChannel(ctx, { ...current.data, ...patch, updatedAt: nowIso() });
+  return persistChannel(ctx, { ...current.data, ...defined(patch), updatedAt: nowIso() });
 }
 
 export async function setChannelStages(ctx: Ctx, slugOrId: string, stages: ChannelStage[]): Promise<Result<Channel>> {

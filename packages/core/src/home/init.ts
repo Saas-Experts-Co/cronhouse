@@ -1,14 +1,15 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { ensureDir, writeJsonFile } from "../json-file.js";
+import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
 import { newId } from "../ids.js";
 import { defaultHome, homePaths, projectDir } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
 import type { InstallationConfig } from "../schemas/config.js";
+import { projectSchema } from "../schemas/project.js";
 import { nowIso } from "../time.js";
 import { readConfig } from "./config.js";
 import { openIndex } from "../index-db/open.js";
-import type { Ctx } from "../context.js";
+import type { Actor, Ctx } from "../context.js";
 import { bindApi, type CronhouseApi } from "../api.js";
 
 export type CreateHomeInput = {
@@ -76,7 +77,10 @@ export async function createHome(input: CreateHomeInput = {}): Promise<Result<Cr
 
   const index = await openIndex(home, config);
   const now = nowIso();
-  const defaultProject = {
+  const projDir = projectDir(home, "default");
+  // --force recreates the config, not the project that is already there.
+  const kept = await readJsonFile(path.join(projDir, "project.json"), projectSchema);
+  const defaultProject = kept.ok ? kept.data : {
     id: newId(),
     name: "Default",
     slug: "default",
@@ -89,7 +93,6 @@ export async function createHome(input: CreateHomeInput = {}): Promise<Result<Cr
     createdAt: now,
     updatedAt: now,
   };
-  const projDir = projectDir(home, "default");
   await ensureDir(path.join(projDir, "assets"));
   await ensureDir(path.join(projDir, "vault"));
   await ensureDir(path.join(projDir, "tasks"));
@@ -98,7 +101,7 @@ export async function createHome(input: CreateHomeInput = {}): Promise<Result<Cr
     id: defaultProject.id,
     type: "project",
     slug: "default",
-    title: "Default",
+    title: defaultProject.name,
     status: null,
     projectSlug: "default",
     channelSlug: null,
@@ -115,7 +118,7 @@ export async function createHome(input: CreateHomeInput = {}): Promise<Result<Cr
   return ok(bindApi(ctx));
 }
 
-export async function openHome(home?: string): Promise<Result<CronhouseApi>> {
+export async function openHome(home?: string, actor?: Actor): Promise<Result<CronhouseApi>> {
   const resolved = home || defaultHome();
   const cfg = await readConfig(resolved);
   if (!cfg.ok) return cfg;
@@ -125,5 +128,5 @@ export async function openHome(home?: string): Promise<Result<CronhouseApi>> {
   await seedHouseSkills(ctx);
   const { writeHouseAgentDefs } = await import("../runtime/agent-defs.js");
   await writeHouseAgentDefs(homePaths(resolved).workspace);
-  return ok(bindApi(ctx));
+  return ok(bindApi(actor ? { ...ctx, actor } : ctx));
 }

@@ -1,6 +1,7 @@
 export * from "./shared.js";
 export * from "./config.js";
 export * from "./user.js";
+export * from "./access.js";
 export * from "./channel.js";
 export * from "./tag.js";
 export * from "./project.js";

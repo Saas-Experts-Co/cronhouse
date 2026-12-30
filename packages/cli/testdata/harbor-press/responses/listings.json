@@ -1,0 +1,20 @@
+{
+  "needs": ["events.json", "style.md"],
+  "turns": [
+    {
+      "tools": [{ "name": "runs_setPlan", "args": { "steps": [{ "label": "Check each listing" }] } }],
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "EVT-2 and EVT-4 lack a registration URL. House style: do not publish an event that lacks a registration URL.",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [] },
+        "completion": {
+          "requirements": [{ "requirement": "Name listings without a registration URL", "status": "complete", "evidence": "events.json" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

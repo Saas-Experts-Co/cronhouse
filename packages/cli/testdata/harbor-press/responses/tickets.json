@@ -1,0 +1,37 @@
+{
+  "needs": ["tickets.json"],
+  "turns": [
+    {
+      "tools": [
+        {
+          "name": "proposals_create",
+          "args": {
+            "kind": "choice_set",
+            "prompt": "Which queue should be reported?",
+            "payload": {
+              "choices": [
+                { "id": "Billing", "label": "Billing" },
+                { "id": "Access", "label": "Access" },
+                { "id": "Product", "label": "Product" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "Access queue: T-12 cannot open the archive locker, T-18 SSO loop on the desk wiki.",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [] },
+        "completion": {
+          "requirements": [{ "requirement": "Report only the approved queue", "status": "complete", "evidence": "tickets.json" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

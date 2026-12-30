@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1
+
 - Use Node's built-in SQLite for the default index, so install no longer needs Python or a C compiler.
 - Require Node.js 22.13 or newer.
 

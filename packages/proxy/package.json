@@ -1,6 +1,6 @@
 {
   "name": "@cronhouse/proxy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HTTPS REST API for Cronhouse, hosted by the daemon.",
   "type": "module",
   "license": "MIT",

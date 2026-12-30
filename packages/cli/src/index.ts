@@ -12,7 +12,7 @@ import { takeUrlFlag } from "./remote.js";
 export const main = defineCommand({
   meta: {
     name: "cronhouse",
-    version: "0.1.0",
+    version: "0.1.1",
     description: "File-first task runtime",
   },
   args: { home: homeArg, json: jsonArg },

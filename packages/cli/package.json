@@ -1,6 +1,6 @@
 {
   "name": "@cronhouse/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Citty commands for Cronhouse. Thin mapper onto @cronhouse/core.",
   "type": "module",
   "license": "MIT",

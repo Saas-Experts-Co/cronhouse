@@ -1,6 +1,6 @@
 {
   "name": "@cronhouse/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "File-first task runtime: objects, search index, scheduler, and agent adapters.",
   "type": "module",
   "license": "MIT",

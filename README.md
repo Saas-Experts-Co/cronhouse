@@ -45,9 +45,11 @@ Cronhouse keeps its records as files in your cronhouse home. SQLite indexes them
 
 ## Quickstart
 
-Use Node.js 22 and Git for the install below. The example uses Codex to review a sample inventory and pauses before reporting the approved items.
+The example uses Codex to review a sample inventory and pauses before reporting the approved items.
 
 ### Install cronhouse
+
+Before installing from GitHub, make sure Node.js 22, npm, and Git are installed and that `node`, `npm`, and `git` are on your PATH.
 
 ```sh
 npm install -g 'github:Saas-Experts-Co/cronhouse#v0.1.0'

@@ -44,7 +44,7 @@ const text = z.string();
 const opt = z.string().optional();
 const flag = z.enum(["true", "false"]).transform((v) => v === "true").optional();
 const bool = z.boolean().optional();
-const record = z.record(z.unknown());
+const record = z.record(z.string(), z.unknown());
 const q = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 const role = z.enum(["owner", "operator", "viewer"]);
 const runtime = z.enum(["codex", "claude"]);
@@ -400,7 +400,7 @@ export const ROUTES: Route[] = [
   route("POST", "/v1/proposals/:id/approve", "proposal approve", ({ api, id, body }) => api.proposals.approve(id, body), {
     body: q({
       choice: z.array(text).optional(),
-      selectedChoiceIds: z.record(z.union([text, z.array(text)])).optional(),
+      selectedChoiceIds: z.record(z.string(), z.union([text, z.array(text)])).optional(),
       form: record.optional(),
       edited: bool,
       editedPayload: record.optional(),

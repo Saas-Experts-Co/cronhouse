@@ -1,5 +1,5 @@
 import { and, eq, ne } from "drizzle-orm";
-import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import type { SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
 import { newId } from "../ids.js";
 import * as sqliteAuth from "./auth.sqlite.schema.js";
 
@@ -104,7 +104,7 @@ const normalize = (email: string) => email.trim().toLowerCase();
  * and drizzle's builders are awaitable for both drivers, so the SQLite types stand in for both.
  */
 export function createAuthStore(auth: AuthDb): AuthStore {
-  const db = auth.db as BetterSQLite3Database;
+  const db = auth.db as SqliteRemoteDatabase;
   const { user, session, account } = auth.schema as unknown as typeof sqliteAuth;
 
   return {

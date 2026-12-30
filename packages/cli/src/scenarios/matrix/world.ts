@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, linkSync, readFileSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import Database from "better-sqlite3";
+import { DatabaseSync } from "node:sqlite";
 import postgres from "postgres";
 import {
   expectFail,
@@ -49,6 +49,8 @@ export class World {
   readonly invoked = new Set<string>();
   readonly fetched = new Set<string>();
   private readonly clients = new Set<string>();
+  private sqlite: DatabaseSync | undefined;
+  private sqliteStmts = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
 
   private constructor(
     readonly pass: Pass,
@@ -91,6 +93,9 @@ export class World {
   }
 
   async close(): Promise<void> {
+    this.sqliteStmts.clear();
+    this.sqlite?.close();
+    this.sqlite = undefined;
     await stopDaemon(this.ctx);
     if (this.pgSchema) {
       const admin = postgres(PG_URL!, { max: 1, onnotice: () => undefined });
@@ -199,14 +204,20 @@ export class World {
         await db.end();
       }
     }
-    const db = new Database(this.file("index.sqlite"), { fileMustExist: true });
-    db.pragma("busy_timeout = 5000");
-    try {
-      const statement = db.prepare(query);
-      return (statement.reader ? statement.all(...params) : (statement.run(...params), [])) as T[];
-    } finally {
-      db.close();
+    if (!this.sqlite) {
+      const file = this.file("index.sqlite");
+      if (!existsSync(file)) throw new Error(`missing ${file}`);
+      this.sqlite = new DatabaseSync(file);
+      this.sqlite.exec("PRAGMA busy_timeout = 5000");
     }
+    let statement = this.sqliteStmts.get(query);
+    if (!statement) {
+      statement = this.sqlite.prepare(query);
+      this.sqliteStmts.set(query, statement);
+    }
+    if (/^\s*(select|with|pragma)\b/i.test(query)) return statement.all(...params) as T[];
+    statement.run(...params);
+    return [];
   }
 
   async row(id: string): Promise<Record<string, any> | undefined> {

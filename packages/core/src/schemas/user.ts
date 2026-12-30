@@ -7,7 +7,7 @@ export const userSchema = z
   .object({
     id: uuidSchema,
     slug: slugSchema,
-    email: z.string().email(),
+    email: z.email(),
     name: z.string().nullable(),
     avatarUrl: z.string().nullable(),
     role: userRoleSchema,

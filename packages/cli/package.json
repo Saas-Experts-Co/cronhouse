@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=20.11.0"
+    "node": ">=22.13.0"
   },
   "bin": {
     "cronhouse": "./dist/bin.js",
@@ -34,9 +34,7 @@
     "citty": "^0.1.6"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.0",
-    "better-sqlite3": "^11.10.0",
     "postgres": "^3.4.12",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2"

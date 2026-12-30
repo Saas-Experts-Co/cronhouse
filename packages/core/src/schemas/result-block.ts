@@ -38,7 +38,7 @@ export const resultBlockSchema = z
               .strict(),
           )
           .optional(),
-        proposal_id: z.string().uuid().optional(),
+        proposal_id: z.uuid().optional(),
       })
       .strict()
       .nullable()

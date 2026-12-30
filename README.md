@@ -49,13 +49,7 @@ The example uses Codex to review a sample inventory and pauses before reporting 
 
 ### Install cronhouse
 
-Before installing from GitHub, make sure Node.js 22, npm, and Git are installed and that `node`, `npm`, and `git` are on your PATH.
-
-If a prebuilt SQLite binding is unavailable for your platform and Node.js version, npm needs Python 3, `make`, and a C/C++ compiler to build it. On Alpine, run the following command first.
-
-```sh
-apk add --no-cache python3 build-base
-```
+Before installing from GitHub, make sure Node.js 22.13 or newer, npm, and Git are installed and that `node`, `npm`, and `git` are on your PATH.
 
 ```sh
 npm install -g 'github:Saas-Experts-Co/cronhouse#v0.1.0'
@@ -198,7 +192,7 @@ Run `crh --help` for the full command list or add `--help` to a command such as 
 
 The CLI uses [`@cronhouse/core`](packages/core) for storage and execution. [`@cronhouse/proxy`](packages/proxy) adds the daemon's HTTPS access. `pnpm build` writes those packages into `dist/`.
 
-From this checkout, use pnpm 10 and Node.js 20.11 or newer. `pnpm build` writes the CLI to `dist/cronhouse/bin.js`. `pnpm crh` runs that file. `pnpm link:local` puts `crh` on PATH so it always uses this checkout's latest build. `pnpm cronhouse` is the same.
+From this checkout, use pnpm 10 and Node.js 22.13 or newer. `pnpm build` writes the CLI to `dist/cronhouse/bin.js`. `pnpm crh` runs that file. `pnpm link:local` puts `crh` on PATH so it always uses this checkout's latest build. `pnpm cronhouse` is the same.
 
 ```sh
 pnpm install

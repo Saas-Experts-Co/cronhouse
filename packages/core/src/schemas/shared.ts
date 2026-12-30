@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-export const uuidSchema = z.string().uuid();
-export const isoDateSchema = z.string().datetime();
+export const uuidSchema = z.uuid();
+export const isoDateSchema = z.iso.datetime();
 export const slugSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,62}$/, "slug must match ^[a-z][a-z0-9_-]{0,62}$");

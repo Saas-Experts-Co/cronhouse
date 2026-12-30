@@ -9,7 +9,7 @@ pnpm typecheck
 pnpm build
 ```
 
-Use pnpm and Node 20+. `pnpm build` writes `dist/core`, `dist/proxy`, and the CLI at `dist/cronhouse/bin.js`. After that, `pnpm crh` runs it. `pnpm link:local` puts `crh` and `cronhouse` on PATH so a terminal uses that same file after every rebuild. The [README](README.md#install-cronhouse) has the install command for the current release.
+Use pnpm and Node 22.13+. `pnpm build` writes `dist/core`, `dist/proxy`, and the CLI at `dist/cronhouse/bin.js`. After that, `pnpm crh` runs it. `pnpm link:local` puts `crh` and `cronhouse` on PATH so a terminal uses that same file after every rebuild. The [README](README.md#install-cronhouse) has the install command for the current release.
 
 ## Rules
 

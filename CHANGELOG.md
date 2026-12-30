@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Use Node's built-in SQLite for the default index, so install no longer needs Python or a C compiler.
+- Require Node.js 22.13 or newer.
+
 ## 0.1.0
 
 - File-first home with JSON objects and a SQLite or Postgres search index.

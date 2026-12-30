@@ -1,12 +1,11 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import Database from "better-sqlite3";
 import { and, asc, eq, like, lte, sql } from "drizzle-orm";
-import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { drizzle, type RemoteCallback } from "drizzle-orm/sqlite-proxy";
 import { AUTH_SQLITE_SQL, createAuthStore, type AuthDb } from "./auth-store.js";
 import * as authSchema from "./auth.sqlite.schema.js";
 import * as schema from "./sqlite.schema.js";
-import type { ListQuery, ObjectRow, ScheduleRow, SearchIndex } from "./types.js";
+import type { ListQuery, ObjectRow, SearchIndex } from "./types.js";
 
 const INIT_SQL = `
 CREATE TABLE IF NOT EXISTS objects (
@@ -62,21 +61,70 @@ function fromRow(row: typeof schema.objects.$inferSelect): ObjectRow {
   };
 }
 
-export function openSqliteIndex(sqlitePath: string): SearchIndex {
+type DatabaseSync = import("node:sqlite").DatabaseSync;
+
+let sqliteMod: Promise<typeof import("node:sqlite")> | undefined;
+
+function loadSqlite() {
+  sqliteMod ??= (async () => {
+    const emit = process.emitWarning.bind(process);
+    process.emitWarning = ((warning: unknown, ...args: unknown[]) => {
+      const text = typeof warning === "string" ? warning : warning instanceof Error ? warning.message : "";
+      if (text.includes("SQLite is an experimental feature")) return;
+      return (emit as (warning: unknown, ...rest: unknown[]) => void)(warning, ...args);
+    }) as typeof process.emitWarning;
+    try {
+      return await import("node:sqlite");
+    } finally {
+      process.emitWarning = emit;
+    }
+  })();
+  return sqliteMod;
+}
+
+function querySqlite(raw: DatabaseSync): RemoteCallback {
+  const statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
+  const prepare = (query: string) => {
+    const cached = statements.get(query);
+    if (cached) return cached;
+    const stmt = raw.prepare(query);
+    statements.set(query, stmt);
+    return stmt;
+  };
+  return async (query, params, method) => {
+    const bound = params as never[];
+    const stmt = prepare(query);
+    if (method === "run") {
+      stmt.run(...bound);
+      return { rows: [] };
+    }
+    if (method === "get") {
+      const row = stmt.get(...bound);
+      return { rows: row == null ? (undefined as never) : Object.values(row as object) };
+    }
+    const rows = stmt.all(...bound) as object[];
+    return { rows: rows.map((row) => Object.values(row)) };
+  };
+}
+
+export async function openSqliteIndex(sqlitePath: string): Promise<SearchIndex> {
+  const { DatabaseSync } = await loadSqlite();
   mkdirSync(path.dirname(sqlitePath), { recursive: true });
-  const raw = new Database(sqlitePath);
-  raw.pragma("journal_mode = WAL");
-  raw.pragma("busy_timeout = 5000");
+  const raw = new DatabaseSync(sqlitePath);
+  raw.exec("PRAGMA journal_mode = WAL");
+  raw.exec("PRAGMA busy_timeout = 5000");
   raw.exec(INIT_SQL);
   raw.exec(AUTH_SQLITE_SQL);
-  const db: BetterSQLite3Database<typeof schema> = drizzle(raw, { schema });
-  const authDb: AuthDb = { provider: "sqlite", db: drizzle(raw, { schema: authSchema }), schema: authSchema };
+  const exec = querySqlite(raw);
+  const db = drizzle(exec, { schema });
+  const authDb: AuthDb = { provider: "sqlite", db: drizzle(exec, { schema: authSchema }), schema: authSchema };
 
   return {
     auth: createAuthStore(authDb),
     authDb,
     async upsert(row) {
-      db.insert(schema.objects)
+      await db
+        .insert(schema.objects)
         .values({
           id: row.id,
           type: row.type,
@@ -106,15 +154,14 @@ export function openSqliteIndex(sqlitePath: string): SearchIndex {
             updatedAt: row.updatedAt,
             isDeleted: row.isDeleted,
           },
-        })
-        .run();
+        });
     },
     async remove(id) {
-      db.delete(schema.objectTags).where(eq(schema.objectTags.objectId, id)).run();
-      db.delete(schema.objects).where(eq(schema.objects.id, id)).run();
+      await db.delete(schema.objectTags).where(eq(schema.objectTags.objectId, id));
+      await db.delete(schema.objects).where(eq(schema.objects.id, id));
     },
     async get(id) {
-      const row = db.select().from(schema.objects).where(eq(schema.objects.id, id)).get();
+      const [row] = await db.select().from(schema.objects).where(eq(schema.objects.id, id)).limit(1);
       return row ? fromRow(row) : null;
     },
     async list(query: ListQuery) {
@@ -135,37 +182,32 @@ export function openSqliteIndex(sqlitePath: string): SearchIndex {
           filters.push(eq(schema.objects.assigneeSlug, slug));
         }
       }
-      let rows = db
-        .select()
-        .from(schema.objects)
-        .where(filters.length ? and(...filters) : undefined)
-        .all()
-        .map(fromRow);
+      let rows = (await db.select().from(schema.objects).where(filters.length ? and(...filters) : undefined)).map(
+        fromRow,
+      );
       if (query.tagSlug) {
         const tagged = new Set(
-          db
-            .select()
-            .from(schema.objectTags)
-            .where(eq(schema.objectTags.tagSlug, query.tagSlug))
-            .all()
-            .map((t) => t.objectId),
+          (await db.select().from(schema.objectTags).where(eq(schema.objectTags.tagSlug, query.tagSlug))).map(
+            (t) => t.objectId,
+          ),
         );
         rows = rows.filter((r) => tagged.has(r.id));
       }
       if (query.recurring) {
-        const scheduled = new Set(db.select().from(schema.schedules).all().map((s) => s.taskId));
+        const scheduled = new Set((await db.select().from(schema.schedules)).map((s) => s.taskId));
         rows = rows.filter((r) => scheduled.has(r.id));
       }
       return rows;
     },
     async replaceTags(objectId, tagSlugs) {
-      db.delete(schema.objectTags).where(eq(schema.objectTags.objectId, objectId)).run();
+      await db.delete(schema.objectTags).where(eq(schema.objectTags.objectId, objectId));
       for (const tagSlug of tagSlugs) {
-        db.insert(schema.objectTags).values({ objectId, tagSlug }).run();
+        await db.insert(schema.objectTags).values({ objectId, tagSlug });
       }
     },
     async upsertSchedule(row) {
-      db.insert(schema.schedules)
+      await db
+        .insert(schema.schedules)
         .values({
           taskId: row.taskId,
           cronExpression: row.cronExpression,
@@ -181,20 +223,18 @@ export function openSqliteIndex(sqlitePath: string): SearchIndex {
             paused: row.paused,
             nextFireAt: row.nextFireAt,
           },
-        })
-        .run();
+        });
     },
     async removeSchedule(taskId) {
-      db.delete(schema.schedules).where(eq(schema.schedules.taskId, taskId)).run();
+      await db.delete(schema.schedules).where(eq(schema.schedules.taskId, taskId));
     },
     async nextSchedule() {
-      const row = db
+      const [row] = await db
         .select()
         .from(schema.schedules)
         .where(eq(schema.schedules.paused, false))
         .orderBy(asc(schema.schedules.nextFireAt))
-        .limit(1)
-        .get();
+        .limit(1);
       if (!row) return null;
       return {
         taskId: row.taskId,
@@ -205,25 +245,23 @@ export function openSqliteIndex(sqlitePath: string): SearchIndex {
       };
     },
     async dueSchedules(nowIso) {
-      return db
+      const rows = await db
         .select()
         .from(schema.schedules)
-        .where(and(eq(schema.schedules.paused, false), lte(schema.schedules.nextFireAt, nowIso)))
-        .all()
-        .map((s) => ({
-          taskId: s.taskId,
-          cronExpression: s.cronExpression,
-          timezone: s.timezone,
-          paused: s.paused,
-          nextFireAt: s.nextFireAt,
-        }));
+        .where(and(eq(schema.schedules.paused, false), lte(schema.schedules.nextFireAt, nowIso)));
+      return rows.map((s) => ({
+        taskId: s.taskId,
+        cronExpression: s.cronExpression,
+        timezone: s.timezone,
+        paused: s.paused,
+        nextFireAt: s.nextFireAt,
+      }));
     },
     async counts() {
-      const rows = db
+      const rows = await db
         .select({ type: schema.objects.type, n: sql<number>`count(*)` })
         .from(schema.objects)
-        .groupBy(schema.objects.type)
-        .all();
+        .groupBy(schema.objects.type);
       const out: Record<string, number> = {};
       for (const r of rows) out[r.type] = Number(r.n);
       return out;

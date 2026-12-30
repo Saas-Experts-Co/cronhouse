@@ -1,0 +1,57 @@
+---
+description: Every test is end to end, through the real CLI or the proxy, and verifies files and DB rows directly.
+alwaysApply: true
+---
+
+# Command and proxy tests
+
+Paths are relative to the root of the cronhouse product repo.
+
+## Every test is end to end
+
+- Every test starts at the real CLI in a subprocess, or at a running proxy over HTTPS. There are no exceptions for small or pure functions.
+- Do not write unit tests, helper tests, or any test that imports and calls product code.
+- Do not add test files to `packages/core` or `packages/proxy`. Cases go in `packages/cli/src/scenarios/matrix`, or in the Harbor suite.
+- To test an internal function, find the command or route that reaches it and check what a person would see or what was stored.
+- If a branch is hard to reach, script the stub agent, vault, or system tools until a command reaches it. If no command or route can reach it, delete the code.
+- A test may import `ROUTES`, `AUTH_ROUTES`, and `LOCAL_ONLY` from `@cronhouse/proxy`, only as lists of what to cover.
+
+## Drive the real CLI
+
+- Extend the harness in `packages/cli/src/scenarios/exec.ts`. Do not start a second harness.
+- Start each test that touches a home in a temp home created by the harness, using `init --home <temp>` in a subprocess.
+- Run commands with `sh`, which spawns the same CLI entry that `crh` and `cronhouse` run.
+- Do not import `main`, call `createHome`, or call `bindApi` to stand in for a command or to check its result.
+- The inventory test lists commands by reading `--help`.
+
+## Cover every command and route
+
+- When you add or change a leaf command or a proxy route, add or update its cases in the same change.
+- Cover the happy path, each failure mode (`not_found`, `conflict`, invalid input, `forbidden`), and each flag, filter, or body field that takes a different branch.
+- One happy-path call per command is not enough.
+- Proxy tests are required as soon as the harness can start the proxy (`packages/proxy`):
+  - Run each case through the native CLI and again with `--url`, each from equivalent starting state.
+  - The only commands exempt from the proxy pass are `init`, `runtime login`, `daemon start|stop|ensure|install|uninstall`, and `run-worker`.
+  - `auth` commands and role-based access cases run against the daemon.
+  - Call proxy routes that have no CLI equivalent with a direct HTTPS request.
+
+## Verify stored state directly
+
+- After each case, read the affected files under the home with `node:fs` and query the DB with plain SQL. Repeat on the proxy pass.
+- Writes: check the exact fields in the file and in the matching `objects`, `object_tags`, or `schedules` rows.
+- Deletes: check that the file is gone or tombstoned and that the index row matches.
+- Reads: compare the response with the stored files or rows.
+- Failures: check that the affected files and rows did not change.
+- Auth data: check the auth tables with SQL. Never look for passwords or Google links in `users/*.json`, except to confirm they are absent.
+- Secrets: check the stub vault and confirm values are absent elsewhere. Never print values.
+- If a command stores nothing, check what the stub executable recorded.
+- Stdout, exit codes, and error codes are extra checks. They do not replace the state check.
+
+Example: after `sh(ctx, ["user", "create", "--slug", "mara", ...])`, read `users/mara.json` and run `SELECT type, slug, path FROM objects WHERE id = ?`.
+
+## Isolation and gates
+
+- Use the stub runtime in every test, including the Harbor suite. No test calls a live model. Harbor's prebuilt answers live in `packages/cli/testdata/harbor-press/responses`.
+- Isolate `daemon install` and `daemon uninstall` so tests never change the host's services.
+- Keep at least 95% line coverage in each of core, cli, and proxy. Close gaps with more command cases first.
+- Once the inventory test and coverage gate are in place, both must pass. Do not exempt a reachable path to meet the threshold.

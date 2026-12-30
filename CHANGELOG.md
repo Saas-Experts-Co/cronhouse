@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Register MCP servers in the cronhouse workspace and grant access by workspace, project, or agent for task runs and agent chats.
+- Document upgrading the Git install package and installing and configuring TinyVault for cronhouse secrets.
+
 ## 0.1.2
 
 - Register native Codex and Claude agents in the workspace, and prepare each run with its agents, skills, and task inputs.

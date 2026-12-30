@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#schedule-the-same-work">Scheduling</a> ·
+  <a href="#store-secrets-with-tinyvault">Secrets</a> ·
   <a href="#commands-youll-use-often">Command reference</a> ·
   <a href="#development">Development</a>
 </p>
@@ -59,7 +60,11 @@ crh doctor --json
 
 After installation, `crh` and `cronhouse` are available on your PATH. The package includes the daemon and its HTTPS proxy.
 
+To upgrade, run the same `npm install -g` command with the newer tag. If you run a daemon, restart it after the upgrade. Your tasks and settings stay in the same cronhouse home.
+
 The home defaults to `~/.cronhouse` on Unix and `%USERPROFILE%\.cronhouse` on Windows. Use `--home` or set `CRONHOUSE_HOME` to put it elsewhere.
+
+Install [TinyVault](#store-secrets-with-tinyvault) if you plan to use `crh secret` or a feature that reads from the vault, such as Google sign-in.
 
 ### Create an agent and load the sample inventory
 
@@ -168,7 +173,92 @@ crh project grant <project> --user <user> --admin
 
 Agents run with the daemon account's full access to the host. Anyone who can start a run or a chat can have an agent read files on that machine, so give the operator and project admin roles only to people you trust with that account.
 
-For Google sign-in, store `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` with `crh secret set`. In the Google console, add `<daemon-url>/api/auth/callback/google` as a redirect address. Restart the daemon, then run `crh auth login --google`. The Google email must match an existing user.
+For Google sign-in, [set up TinyVault](#store-secrets-with-tinyvault) and store `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the home vault with `crh secret set`. In the Google console, add `<daemon-url>/api/auth/callback/google` as a redirect address. Restart the daemon, then run `crh auth login --google`. The Google email must match an existing user.
+
+## Connect workspace tools with MCP
+
+The published `v0.1.2` tag predates workspace MCP configuration.
+
+Register a Node.js stdio MCP server once in `<home>/workspace/mcp.json`. Store the server script in the workspace and give it explicit grants.
+
+```json
+{
+  "servers": {
+    "search_console": {
+      "entry": "connectors/indexing.mjs",
+      "grants": [{ "scope": "agent", "agent": "search-reporter", "project": "marketing" }],
+      "tools": ["page_indexing_snapshot"]
+    }
+  }
+}
+```
+
+Use `{"scope":"workspace"}` for a shared connector, `{"scope":"project","project":"marketing"}` for a single project, or the agent grant shown above. The `project` field on an agent grant limits it to that project. Plain `crh`, scheduled runs, and agent chats use the same registry. A chat without a project can use workspace grants and agent grants that have no project restriction. Plan-mode chats get no workspace connectors.
+
+The entry path is relative to the workspace. Keep credentials in a vault and install the server's dependencies on each host. Cronhouse starts the server with the workspace and current run or chat context, so its code can retrieve credentials privately. The optional `runtime` limits a server to `codex` or `claude` and defaults to `both`.
+
+## Store secrets with TinyVault
+
+Cronhouse has built-in TinyVault support. `crh secret` looks for `tvault` on the PATH of the account running cronhouse. Install TinyVault separately and initialize the vault once. TinyVault stores the encrypted values on disk. `crh secret list` shows key names, and the cronhouse agent tool confirms whether a key exists. Configure an integration's own credential access when it needs the value.
+
+### Install the CLI
+
+Download the `tvault` CLI for your OS and architecture from [TinyVault releases](https://github.com/abdul-hamid-achik/tinyvault/releases) and verify it against the release checksum. Put it on the cronhouse account's PATH. For example, on x86-64 Linux, after downloading `tvault-linux-amd64`:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 0755 ./tvault-linux-amd64 "$HOME/.local/bin/tvault"
+export PATH="$HOME/.local/bin:$PATH"
+tvault --version
+```
+
+If the daemon uses a different PATH, set the executable's absolute path in the cronhouse home. `CRONHOUSE_TVAULT_BIN` can also override this setting for a process.
+
+```sh
+crh config set vault.bin "$HOME/.local/bin/tvault"
+```
+
+### Initialize and verify a home vault
+
+These Unix examples use the default home. If you initialized a custom home, use that path for `CRONHOUSE_HOME`. Set `TVAULT_DIR` to the vault you want the CLI and daemon to use. You can point it at an existing TinyVault directory and skip `tvault init`.
+
+```sh
+export CRONHOUSE_HOME="${CRONHOUSE_HOME:-$HOME/.cronhouse}"
+export TVAULT_DIR="$CRONHOUSE_HOME/vault"
+tvault init
+```
+
+Run `tvault init` in an interactive terminal to enter the passphrase. For a headless install, have your secret manager provide `TVAULT_PASSPHRASE` to the `tvault init` process.
+
+Cronhouse opens the vault without an interactive prompt. Configure a [TinyVault passphrase source](https://www.tinyvault.dev/guide/passphrase-sources) for the account running cronhouse. For TinyVault 0.25.0, `TVAULT_PASSPHRASE_FILE` can point to an owner-only file (mode `600`) containing `TVAULT_PASSPHRASE=<your passphrase>`. Keep that file outside the project and source checkout. Give the daemon the same vault location and unlock configuration, then restart it if it's already running. [TinyVault environment settings](https://www.tinyvault.dev/reference/environment-variables)
+
+```sh
+export TVAULT_PASSPHRASE_FILE="$HOME/.config/tvault/cronhouse.env"
+crh secret list --json
+crh secret set SERVICE_API_KEY --stdin < /path/to/protected-secret-file
+crh secret resolve SERVICE_API_KEY --json
+```
+
+### Use separate project vaults
+
+`crh secret ... --project <slug>` runs `tvault` from `<home>/projects/<slug>/vault`. TinyVault chooses its database using `--vault`, `TVAULT_DIR`, or its own default directory. In v0.1.2, cronhouse sets the working directory without passing `--vault`. If you use more than one vault, configure a wrapper so a project command opens the right database.
+
+For example, save this as `$HOME/.local/bin/cronhouse-tvault`. The wrapper opens the home vault at `<home>/vault` by default and the project vault when you pass `--project`.
+
+```sh
+#!/bin/sh
+set -eu
+exec tvault --vault "$PWD" "$@"
+```
+
+```sh
+chmod 700 "$HOME/.local/bin/cronhouse-tvault"
+crh config set vault.bin "$HOME/.local/bin/cronhouse-tvault"
+tvault --vault "$CRONHOUSE_HOME/projects/default/vault" init
+crh secret list --project default --json
+```
+
+Replace `default` with an existing project slug as needed. Initialize each vault you plan to use and ensure the configured passphrase source can unlock it. The wrapper's PATH must include `tvault` when the daemon runs. If the daemon is active, restart it after changing the executable setting.
 
 ## Commands you'll use often
 

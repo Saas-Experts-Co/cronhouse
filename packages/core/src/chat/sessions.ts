@@ -9,11 +9,13 @@ import { chatSessionSchema, type ChatSession } from "../schemas/chat.js";
 import { nowIso } from "../time.js";
 import { adapterFor, extractAdapterError, isRetryableAdapterError, runAdapterTurn } from "../adapters/index.js";
 import { writeMcpWorkspace } from "../adapters/mcp-launch.js";
+import { effectiveProjectRole } from "../objects/access.js";
 import { getAgent } from "../objects/agents.js";
 import { getTask } from "../objects/tasks.js";
 import { loadRun } from "../runtime/store.js";
 import { loadNativeDefinition } from "../runtime/agent-defs.js";
 import { prepareRuntimeWorkspace } from "../runtime/workspace.js";
+import { loadWorkspaceMcp } from "../runtime/workspace-mcp.js";
 import { nativeAgentLaunchSchema } from "../schemas/agent.js";
 
 export type ChatMessage = {
@@ -192,7 +194,25 @@ export async function sendChat(
     const { taskWriterOverlay } = await import("./task-writer.js");
     extras.push(await taskWriterOverlay(ctx, session.data.scope.taskId));
   }
-  const mcp = await writeMcpWorkspace(path.join(dir, "work"), env);
+  const { taskId, runId, proposalId } = session.data.scope;
+  const references = [taskId, runId, proposalId].filter((id): id is string => id !== null);
+  const projects = await Promise.all(references.map(async (id) => (await ctx.index.get(id))?.projectSlug));
+  const project = projects.every((slug) => slug === projects[0]) ? projects[0] ?? undefined : undefined;
+  if (project) env.CRONHOUSE_PROJECT = project;
+  const role = ctx.actor && project ? await effectiveProjectRole(ctx, project) : null;
+  const canUseConnectors = session.data.mode === "agent" && (!references.length || Boolean(project))
+    && (!ctx.actor || !project || role === "admin" || (Boolean(role) && ctx.actor.role === "operator"));
+  const agentSlug = session.data.agentSlug ?? session.data.scope.agentSlug;
+  const agent = canUseConnectors && agentSlug ? await getAgent(ctx, agentSlug) : null;
+  const scopedAgent = agent?.ok && agent.data.status === "active"
+    && (!project || agent.data.isGlobal || agent.data.projectSlugs.includes(project)) ? agent.data.slug : undefined;
+  const servers = canUseConnectors ? await loadWorkspaceMcp(ctx, {
+    project,
+    agent: scopedAgent,
+    runtime: spec.runtime,
+  }) : ok([]);
+  if (!servers.ok) return servers;
+  const mcp = await writeMcpWorkspace(path.join(dir, "work"), env, servers.data);
   let turn = await runAdapterTurn(
     spec,
     {
@@ -203,6 +223,7 @@ export async function sendChat(
       lastMessagePath,
       mcpConfigPath: mcp.mcpConfigPath,
       mcp: { command: mcp.command, args: mcp.args, env: {} },
+      workspaceMcp: mcp.workspaceMcp,
       nativeAgent: native?.data,
       preparedWorkspace: session.data.preparedWorkspace,
     },
@@ -221,6 +242,7 @@ export async function sendChat(
         lastMessagePath,
         mcpConfigPath: mcp.mcpConfigPath,
         mcp: { command: mcp.command, args: mcp.args, env: {} },
+        workspaceMcp: mcp.workspaceMcp,
         nativeAgent: native?.data,
         preparedWorkspace: session.data.preparedWorkspace,
       },

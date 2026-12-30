@@ -456,7 +456,20 @@ export function scopeApi(raw: CronhouseApi, ctx: Ctx, actor: Actor): CronhouseAp
           for (const check of await Promise.all(checks)) if (!check.ok) return check;
           return raw.chat.start(input);
         }),
-      send: (id, message) => when(ownChat(id), () => raw.chat.send(id, message)),
+      send: (id, message) => when(ownChat(id), async (session) => {
+        const { taskId, runId, proposalId } = session.scope;
+        for (const [type, reference] of [["task", taskId], ["run", runId], ["proposal", proposalId]] as const) {
+          if (!reference) continue;
+          const project = await onRow(type, reference, readProject);
+          if (!project.ok) return project;
+        }
+        const slug = session.agentSlug ?? session.scope.agentSlug;
+        if (slug) {
+          const agent = await readAgent(slug);
+          if (!agent.ok) return agent;
+        }
+        return raw.chat.send(id, message);
+      }),
       history: (id) => when(readChat(id), () => raw.chat.history(id)),
       list: async () => {
         const listed = await raw.chat.list();

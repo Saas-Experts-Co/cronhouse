@@ -8,6 +8,15 @@ export type AdapterMcp = {
   env: Record<string, string>;
 };
 
+export type WorkspaceMcpServer = {
+  name: string;
+  entry: string;
+  tools: string[];
+  toolTimeoutSeconds?: number;
+};
+
+export type BoundWorkspaceMcp = Omit<WorkspaceMcpServer, "entry"> & { command: string; args: string[] };
+
 export type AdapterStart = {
   cwd: string;
   model: string | null;
@@ -18,6 +27,7 @@ export type AdapterStart = {
   outputSchemaPath?: string;
   mcpConfigPath?: string;
   mcp?: AdapterMcp;
+  workspaceMcp?: BoundWorkspaceMcp[];
   nativeAgent?: NativeAgentLaunch;
   preparedWorkspace?: boolean;
 };

@@ -92,7 +92,7 @@ const fill = (value) => {
 };
 
 if (step.tools || step.rpc) {
-  const server = read(path.join(process.cwd(), ".mcp.json")).mcpServers.cronhouse;
+  const server = read(path.join(process.cwd(), ".mcp.json")).mcpServers[step.server ?? "cronhouse"];
   const child = spawn(server.command, server.args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   const waiting = new Map();
   if (step.lsp) {

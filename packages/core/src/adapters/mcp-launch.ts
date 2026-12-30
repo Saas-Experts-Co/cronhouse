@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { resultBlockJsonSchema } from "../schemas/result-block.js";
+import type { BoundWorkspaceMcp, WorkspaceMcpServer } from "./types.js";
 
 export function mcpServerPath(): string {
   const here = fileURLToPath(import.meta.url);
@@ -25,7 +26,8 @@ export function mcpServerLaunch(envFile?: string): { command: string; args: stri
 export async function writeMcpWorkspace(
   workDir: string,
   env: Record<string, string>,
-): Promise<{ command: string; args: string[]; mcpConfigPath: string }> {
+  servers: WorkspaceMcpServer[] = [],
+): Promise<{ command: string; args: string[]; mcpConfigPath: string; workspaceMcp: BoundWorkspaceMcp[] }> {
   await mkdir(path.join(workDir, ".codex"), { recursive: true });
   const server = mcpServerPath();
   await writeFile(
@@ -54,6 +56,22 @@ export async function writeMcpWorkspace(
   );
   const command = process.execPath.replace(/\\/g, "/");
   const args = ["cronhouse-mcp.mjs"];
+  const scopedEnv = ["CRONHOUSE_HOME", "CRONHOUSE_PROJECT", "CRONHOUSE_RUN_ID", "CRONHOUSE_RUN_ROOT", "CRONHOUSE_CHAT_ID", "CRONHOUSE_TVAULT_BIN"];
+  const context = Object.fromEntries(scopedEnv.flatMap((name) => {
+    if (!env[name] || (env.CRONHOUSE_CHAT_ID && name.startsWith("CRONHOUSE_RUN_"))) return [];
+    return [[name, env[name]]];
+  }));
+  const workspaceMcp = await Promise.all(servers.map(async ({ entry, ...server }) => {
+    const filename = `cronhouse-mcp-${server.name}.mjs`;
+    await writeFile(path.join(workDir, filename), [
+      'import { pathToFileURL } from "node:url";',
+      `for (const name of ${JSON.stringify(scopedEnv)}) delete process.env[name];`,
+      `Object.assign(process.env, ${JSON.stringify(context)});`,
+      `await import(pathToFileURL(${JSON.stringify(entry)}).href);`,
+      "",
+    ].join("\n"), "utf8");
+    return { ...server, command, args: [filename] };
+  }));
   await writeFile(
     path.join(workDir, ".codex", "config.toml"),
     [
@@ -78,6 +96,9 @@ export async function writeMcpWorkspace(
             command,
             args,
           },
+          ...Object.fromEntries(workspaceMcp.map((server) => [server.name, {
+            type: "stdio", command: server.command, args: server.args,
+          }])),
         },
       },
       null,
@@ -85,7 +106,7 @@ export async function writeMcpWorkspace(
     )}\n`,
     "utf8",
   );
-  return { command, args, mcpConfigPath };
+  return { command, args, mcpConfigPath, workspaceMcp };
 }
 
 export async function writeResultSchema(workDir: string): Promise<string> {
@@ -125,4 +146,16 @@ export function mcpConfigArgs(mcp: { command: string; args: string[]; env: Recor
     args.push("-c", `${prefix}.env=${tomlInline(mcp.env)}`);
   }
   return args;
+}
+
+export function workspaceMcpConfigArgs(server: BoundWorkspaceMcp): string[] {
+  const prefix = `mcp_servers.${server.name}`;
+  return [
+    "-c", `${prefix}.command=${tomlInline(server.command)}`,
+    "-c", `${prefix}.args=${tomlInline(server.args)}`,
+    "-c", `${prefix}.enabled_tools=${tomlInline(server.tools)}`,
+    "-c", `${prefix}.tool_timeout_sec=${server.toolTimeoutSeconds ?? 60}`,
+    "-c", `${prefix}.required=true`,
+    "-c", `${prefix}.enabled=true`,
+  ];
 }

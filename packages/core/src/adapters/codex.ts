@@ -1,5 +1,5 @@
 import type { AdapterSpec, AdapterStart } from "./types.js";
-import { mcpConfigArgs, tomlInline } from "./mcp-launch.js";
+import { mcpConfigArgs, workspaceMcpConfigArgs, tomlInline } from "./mcp-launch.js";
 
 export function codexBin(): string {
   return process.env.CRONHOUSE_CODEX_BIN || "codex";
@@ -26,6 +26,7 @@ export function codexSpec(): AdapterSpec {
       if (opts.lastMessagePath) args.push("-o", opts.lastMessagePath);
       if (opts.outputSchemaPath) args.push("--output-schema", opts.outputSchemaPath);
       if (opts.mcp) args.push(...mcpConfigArgs(opts.mcp));
+      for (const server of opts.workspaceMcp ?? []) args.push(...workspaceMcpConfigArgs(server));
       if (opts.preparedWorkspace && !opts.resumeSessionId) args.push("--trust");
       const agent = opts.nativeAgent;
       if (agent) {

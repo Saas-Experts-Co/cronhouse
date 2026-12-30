@@ -21,6 +21,7 @@ import { resolveInside } from "../safe-path.js";
 import { nowIso } from "../time.js";
 import type { Proposal } from "../schemas/proposal.js";
 import { nativeAgentLaunchSchema } from "../schemas/agent.js";
+import { loadWorkspaceMcp } from "../runtime/workspace-mcp.js";
 
 const TURN_LIMIT = 40;
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -154,13 +155,25 @@ async function runWorkerLoop(
   }
   const existing = await listProposals(ctx, { run: runId });
   const schemaPath = await writeResultSchema(work);
+  const runScope = await ctx.index.get(runId);
+  const project = runScope?.projectSlug ?? task.data.projectSlug;
+  const servers = await loadWorkspaceMcp(ctx, {
+    project,
+    agent: runScope?.assigneeSlug ?? undefined,
+    runtime: spec.runtime,
+  });
+  if (!servers.ok) {
+    await failRun(ctx, runId, { kind: "invalid_config", reason: servers.error });
+    return ok({ id: runId, status: "failed" });
+  }
   const mcp = await writeMcpWorkspace(
     work,
     mcpEnv(ctx, {
       CRONHOUSE_RUN_ID: runId,
       CRONHOUSE_RUN_ROOT: root,
-      CRONHOUSE_PROJECT: task.data.projectSlug,
+      CRONHOUSE_PROJECT: project,
     }),
+    servers.data,
   );
   const dump =
     formatTaskRunDump(dumpFromTask(task.data, runId)) +
@@ -209,6 +222,7 @@ async function runWorkerLoop(
         outputSchemaPath: schemaPath,
         mcpConfigPath: mcp.mcpConfigPath,
         mcp: { command: mcp.command, args: mcp.args, env: {} },
+        workspaceMcp: mcp.workspaceMcp,
         nativeAgent: native?.data,
         preparedWorkspace: Boolean(startState.nativeAgent),
       },

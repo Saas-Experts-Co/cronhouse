@@ -335,6 +335,92 @@ async function answers(w: World): Promise<void> {
   }
 }
 
+async function workspaceConnectors(w: World): Promise<void> {
+  await crew(w);
+  const workspace = w.file("workspace");
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(path.join(workspace, "inventory.mjs"), [
+    'import { createInterface } from "node:readline";',
+    'for await (const line of createInterface({ input: process.stdin })) {',
+    '  const request = JSON.parse(line);',
+    '  if (request.id === undefined) continue;',
+    '  const body = { ok: true, data: { project: process.env.CRONHOUSE_PROJECT, run: process.env.CRONHOUSE_RUN_ID, chat: process.env.CRONHOUSE_CHAT_ID } };',
+    '  const result = request.method === "tools/call" ? { content: [{ type: "text", text: JSON.stringify(body) }] } : {};',
+    '  console.log(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));',
+    '}',
+  ].join("\n"));
+  const manifest = path.join(workspace, "mcp.json");
+  writeFileSync(manifest, JSON.stringify({ servers: {
+    shared_inventory: { entry: "inventory.mjs", grants: [{ scope: "workspace" }], tools: ["read_inventory"] },
+    inventory_codex: { entry: "inventory.mjs", runtime: "codex", grants: [{ scope: "agent", agent: "bot", project: "docs" }], tools: ["read_inventory"] },
+    inventory_claude: { entry: "inventory.mjs", runtime: "claude", grants: [{ scope: "project", project: "docs" }], tools: ["read_inventory"] },
+    private_inventory: { entry: "inventory.mjs", grants: [{ scope: "agent", agent: "bot" }], tools: ["read_inventory"] },
+  } }));
+
+  for (const [server, agent] of [["inventory_codex", "bot"], ["inventory_claude", "clo"]] as const) {
+    const name = `project-mcp-${agent}`;
+    const job = await begin(w, name, { turns: [{ server, tools: [{ name: "read_inventory" }], say: "done" }] }, { agent });
+    await settle(w, job, "completed");
+    const config = w.json(...job.dir, "work", ".mcp.json");
+    const expected = ["cronhouse", server, "shared_inventory"];
+    if (agent === "bot") expected.push("private_inventory");
+    assert.deepEqual(Object.keys(config.mcpServers).sort(), expected.sort());
+    assert.deepEqual(w.toolResults("read_inventory").at(-1), { ok: true, data: { project: "docs", run: job.run } });
+    const turn = turnsOf(w, name)[0];
+    if (agent === "bot") assert.ok(turn.argv.includes('mcp_servers.inventory_codex.enabled_tools=["read_inventory"]'));
+    else assert.ok(turn.argv.includes("--mcp-config"));
+  }
+
+  const defaultScript = await w.script("outside-connector-project", { turns: [{ server: "shared_inventory", tools: [{ name: "read_inventory" }], say: "done" }] });
+  const defaultFile = await w.write("outside-connector-project.json", { description: defaultScript, subtasks: STEP });
+  const other = (await w.ok(["task", "create", "--title", "outside-connector-project", "--assign-agent", "bot", "--file", defaultFile])).id;
+  const run = await w.ok(["task", "run", other, "--detach"]);
+  const job = { task: other, run: run.id, dir: ["projects", "default", "tasks", other, "runs", run.id] };
+  await settle(w, job, "completed");
+  assert.deepEqual(Object.keys(w.json(...job.dir, "work", ".mcp.json").mcpServers).sort(), ["cronhouse", "private_inventory", "shared_inventory"]);
+  assert.deepEqual(w.toolResults("read_inventory").at(-1), { ok: true, data: { project: "default", run: run.id } });
+
+  const chat = await w.ok(["chat", "start"]);
+  const chatScript = await w.script("workspace-mcp-chat", { turns: [{ server: "shared_inventory", tools: [{ name: "read_inventory" }], say: "Read the inventory." }] });
+  await w.ok(["chat", "send", chat.id, "--message", chatScript]);
+  assert.deepEqual(Object.keys(w.json("chats", chat.id, "work", ".mcp.json").mcpServers), ["cronhouse", "shared_inventory"]);
+  assert.deepEqual(w.toolResults("read_inventory").at(-1), { ok: true, data: { chat: chat.id } });
+
+  const agentChat = await w.ok(["chat", "start", "--agent", "bot"]);
+  const agentScript = await w.script("agent-mcp-chat", { turns: [{ server: "private_inventory", tools: [{ name: "read_inventory" }], say: "Read the agent inventory." }] });
+  await w.ok(["chat", "send", agentChat.id, "--message", agentScript]);
+  assert.deepEqual(Object.keys(w.json("chats", agentChat.id, "work", ".mcp.json").mcpServers).sort(), ["cronhouse", "private_inventory", "shared_inventory"]);
+
+  const plan = await w.ok(["chat", "start", "--plan"]);
+  const planScript = await w.script("workspace-mcp-plan", { turns: [{ say: "Here is a plan." }] });
+  await w.ok(["chat", "send", plan.id, "--message", planScript]);
+  assert.deepEqual(Object.keys(w.json("chats", plan.id, "work", ".mcp.json").mcpServers), ["cronhouse"]);
+
+  if (w.pass === "proxy") {
+    const member = "connector-member";
+    await w.person(member, "operator");
+    await w.ok(["project", "grant", "default", "--user", member]);
+    await w.ok(["project", "grant", "docs", "--user", member]);
+    const scopedTask = await makeTask(w, "scoped-mcp-chat-task", {});
+    const scoped = await w.ok(["chat", "start", "--task", scopedTask, "--agent", "clo"], { as: member });
+    const scopedScript = await w.script("project-mcp-chat", { turns: [{ server: "inventory_claude", tools: [{ name: "read_inventory" }], say: "Read the project inventory." }] });
+    await w.ok(["chat", "send", scoped.id, "--message", scopedScript], { as: member });
+    assert.deepEqual(Object.keys(w.json("chats", scoped.id, "work", ".mcp.json").mcpServers).sort(), ["cronhouse", "inventory_claude", "shared_inventory"]);
+    assert.deepEqual(w.toolResults("read_inventory").at(-1), { ok: true, data: { project: "docs", chat: scoped.id } });
+    await w.ok(["project", "revoke", "docs", "--user", member]);
+    await w.fail(["chat", "send", scoped.id, "--message", "Read the inventory again"], "not_found", { as: member });
+  }
+
+  writeFileSync(manifest, JSON.stringify({ servers: {
+    outside: { entry: "../inventory.mjs", grants: [{ scope: "workspace" }], tools: ["read_inventory"] },
+  } }));
+  const invalid = await begin(w, "invalid-project-mcp", { turns: [{ say: "done" }] });
+  const failure = await settle(w, invalid, "failed");
+  assert.equal(failure.failureKind, "invalid_config");
+  assert.match(failure.failureText, /must stay inside the workspace/);
+  assert.deepEqual(turnsOf(w, "invalid-project-mcp"), []);
+}
+
 /** Pausing, resuming and cancelling while the agent is working. */
 async function control(w: World): Promise<void> {
   await crew(w);
@@ -559,6 +645,7 @@ export const running: Group[] = [
     run: runs,
   },
   { name: "answers", leaves: [], passes: ["native", "proxy"], run: answers },
+  { name: "workspace-connectors", leaves: [], passes: ["native", "proxy"], run: workspaceConnectors },
   { name: "control", leaves: ["task run", "run pause", "run resume", "run cancel"], passes: ["native", "proxy"], postgres: true, run: control },
   {
     name: "proposals",

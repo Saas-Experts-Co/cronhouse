@@ -53,7 +53,7 @@ The example uses Codex to review a sample inventory and pauses before reporting 
 Before installing from GitHub, make sure Node.js 22.13 or newer, npm, and Git are installed and that `node`, `npm`, and `git` are on your PATH.
 
 ```sh
-npm install -g 'github:Saas-Experts-Co/cronhouse#v0.1.2'
+npm install -g 'github:Saas-Experts-Co/cronhouse#v0.1.3'
 crh init
 crh doctor --json
 ```

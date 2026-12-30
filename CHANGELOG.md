@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.3
+
 - Register MCP servers in the cronhouse workspace and grant access by workspace, project, or agent for task runs and agent chats.
 - Document upgrading the Git install package and installing and configuring TinyVault for cronhouse secrets.
 

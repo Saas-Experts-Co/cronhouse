@@ -67,7 +67,7 @@ async function handle(msg: Rpc): Promise<void> {
     ok(msg.id, {
       protocolVersion,
       capabilities: { tools: {} },
-      serverInfo: { name: "cronhouse", version: "0.1.2" },
+      serverInfo: { name: "cronhouse", version: "0.1.3" },
     });
     return;
   }

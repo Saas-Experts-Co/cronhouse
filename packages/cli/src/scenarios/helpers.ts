@@ -62,6 +62,14 @@ export async function grepTree(root: string, needles: string[]): Promise<string[
   return hits;
 }
 
+/** What the stand-in agent received and which tools it called, for one prebuilt response. */
+export async function agentCalls(ctx: SuiteCtx, response: string): Promise<any[]> {
+  const text = await readFile(path.join(ctx.env!.FAKE_DIR!, "calls.jsonl"), "utf8");
+  const calls = text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const runs = new Set(calls.filter((c) => c.script === response).map((c) => c.cwd));
+  return calls.filter((c) => runs.has(c.cwd));
+}
+
 export async function readUtf8(file: string): Promise<string> {
   return readFile(file, "utf8");
 }

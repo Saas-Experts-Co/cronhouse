@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from "node:fs";
+import type { Actor } from "../context.js";
 import { openHome } from "../home/init.js";
 import { dispatchWorkerTool, workerTools } from "./tools.js";
 
@@ -96,7 +97,8 @@ async function handle(msg: Rpc): Promise<void> {
     });
     return;
   }
-  const opened = await openHome(home);
+  const actor = process.env.CRONHOUSE_ACTOR ? (JSON.parse(process.env.CRONHOUSE_ACTOR) as Actor) : undefined;
+  const opened = await openHome(home, actor);
   if (!opened.ok) {
     ok(msg.id, {
       content: [{ type: "text", text: opened.error }],

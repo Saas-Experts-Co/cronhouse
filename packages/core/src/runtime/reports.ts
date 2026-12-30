@@ -121,7 +121,10 @@ export async function copyReportFiles(ctx: Ctx, id: string, outDir: string): Pro
   for (const f of rec.data.files) {
     const src = resolveInside(filesDir, f.path);
     if (!src.ok) continue;
-    await cp(src.data, path.join(outDir, f.filename));
+    const dest = resolveInside(outDir, f.filename);
+    if (!dest.ok) continue;
+    await mkdir(path.dirname(dest.data), { recursive: true });
+    await cp(src.data, dest.data);
     copied += 1;
   }
   return ok({ copied });

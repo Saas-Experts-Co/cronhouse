@@ -1,6 +1,7 @@
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { CronhouseApi } from "../api.js";
+import { canWriteProject } from "../objects/access.js";
 
 type ToolDef = {
   name: string;
@@ -276,6 +277,15 @@ function runIdOf(given?: unknown): string | null {
   return process.env.CRONHOUSE_RUN_ID || null;
 }
 
+/** Tools that write through api.ctx skip the scoped API, so they check the run's project here. */
+async function runWriteDenied(api: CronhouseApi, runId: string): Promise<string | null> {
+  const run = await api.runs.get(runId);
+  if (!run.ok) return run.error;
+  const row = await api.ctx.index.get(runId);
+  if (row?.projectSlug && (await canWriteProject(api.ctx, row.projectSlug))) return null;
+  return "Your role can only read this project";
+}
+
 export async function dispatchWorkerTool(
   api: CronhouseApi,
   name: string,
@@ -418,6 +428,8 @@ export async function dispatchWorkerTool(
     if (!runId) return { ok: false, error: "runId required" };
     const loaded = await api.runs.get(runId);
     if (!loaded.ok) return { ok: false, error: loaded.error };
+    const denied = await runWriteDenied(api, runId);
+    if (denied) return { ok: false, error: denied };
     const steps = Array.isArray(args.steps) ? args.steps : [];
     const { materializeTaskStepPlan } = await import("../runtime/plan.js");
     const result = await materializeTaskStepPlan(api.ctx, {
@@ -442,6 +454,8 @@ export async function dispatchWorkerTool(
     const root = process.env.CRONHOUSE_RUN_ROOT;
     const markdown = String(args.report_md ?? "");
     if (!markdown.trim()) return { ok: false, error: "report_md required" };
+    const denied = await runWriteDenied(api, runId);
+    if (denied) return { ok: false, error: denied };
     if (root) {
       const dest = path.join(root, "output", "files", "failure-analysis.md");
       await mkdir(path.dirname(dest), { recursive: true });

@@ -1,0 +1,46 @@
+{
+  "name": "@cronhouse/proxy",
+  "version": "0.1.0",
+  "description": "HTTPS REST API for Cronhouse, hosted by the daemon.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/client.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.32",
+    "@cronhouse/core": "workspace:*",
+    "@hono/node-server": "^1.19.20",
+    "better-auth": "^1.7.32",
+    "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.4",
+    "hono": "^4.13.28",
+    "jose": "^6.3.1",
+    "kysely": "^0.28.21",
+    "selfsigned": "^5.5.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.2"
+  }
+}

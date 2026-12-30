@@ -112,7 +112,7 @@ export function taskCompletionInstructions(): string {
   ].join("\n\n");
 }
 
-/** Port of BoastOS taskCompletionProblem, renamed for Cronhouse. */
+/** Says why a result cannot complete the task, or null when it can. */
 export function taskCompletionProblem(completion: unknown): string | null {
   const parsed = completionSchema.safeParse(completion);
   if (!parsed.success) {

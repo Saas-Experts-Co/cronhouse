@@ -24,7 +24,7 @@ export async function addComment(
   if (!body) return err("invalid_object", "Comment body is required");
   const comment: Comment = {
     id: newId(),
-    authorSlug: input.authorSlug ?? null,
+    authorSlug: ctx.actor?.slug ?? input.authorSlug ?? null,
     body,
     createdAt: nowIso(),
   };

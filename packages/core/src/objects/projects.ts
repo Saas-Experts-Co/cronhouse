@@ -7,6 +7,7 @@ import { ensureDir, readJsonFile, writeJsonFile } from "../json-file.js";
 import { projectDir, projectPath } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
 import { projectSchema, type Project } from "../schemas/project.js";
+import { slugSchema } from "../schemas/shared.js";
 import { nowIso } from "../time.js";
 
 export async function listProjects(ctx: Ctx): Promise<Result<Project[]>> {
@@ -32,6 +33,7 @@ export async function createProject(
   ctx: Ctx,
   input: { name: string; slug: string; website?: string; description?: string },
 ): Promise<Result<Project>> {
+  if (!slugSchema.safeParse(input.slug).success) return err("invalid_object", `Invalid slug: ${input.slug}`);
   const exists = await getProject(ctx, input.slug);
   if (exists.ok) return err("conflict", `Project exists: ${input.slug}`);
   const now = nowIso();

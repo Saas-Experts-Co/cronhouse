@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ZodType } from "zod";
@@ -35,7 +36,8 @@ export async function readJsonFile<T>(
 export async function writeJsonFile(filePath: string, value: unknown): Promise<Result<void>> {
   try {
     await ensureDir(path.dirname(filePath));
-    const tmp = `${filePath}.${process.pid}.tmp`;
+    // The daemon can save one file from two requests at once, so the pid alone is not unique.
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
     await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
     try {
       await rename(tmp, filePath);

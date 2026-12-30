@@ -1,0 +1,20 @@
+{
+  "needs": ["brief.md"],
+  "turns": [
+    {
+      "tools": [{ "name": "runs_setPlan", "args": { "steps": [{ "label": "Read the brief" }] } }],
+      "say": {
+        "cronhouse_result": 1,
+        "status": "success",
+        "message": "The brief's goal: confirm the reprint count for the spring tote card is 500, not 5,000.",
+        "next_action": null,
+        "error": null,
+        "outcome": { "kind": "report", "reports": [] },
+        "completion": {
+          "requirements": [{ "requirement": "Audit the brief", "status": "complete", "evidence": "brief.md" }],
+          "remaining_work": []
+        }
+      }
+    }
+  ]
+}

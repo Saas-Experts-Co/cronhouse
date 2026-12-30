@@ -6,6 +6,8 @@ export type LockPayload = {
   kind: string;
   startedAt: string;
   lastTickAt?: string;
+  listenUrl?: string;
+  certFingerprint?: string;
 };
 
 export async function readLock(file: string): Promise<LockPayload | null> {

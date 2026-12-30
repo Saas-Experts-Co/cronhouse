@@ -3,6 +3,7 @@ import { fileArg, homeArg, jsonArg, type CliArgs } from "../args.js";
 import { loadBody } from "../body.js";
 import { withApi } from "../home.js";
 import { printResult } from "../print.js";
+import { remoteUrl } from "../remote.js";
 
 export const agent = defineCommand({
   meta: { name: "agent", description: "Agents" },
@@ -412,7 +413,8 @@ export const task = defineCommand({
             analyzePrior: Boolean(args["analyze-prior"]),
             detach: Boolean(args.detach),
           });
-          if (!started.ok || args.detach) {
+          // Over --url the daemon drives the run, so there is nothing to wait for here.
+          if (!started.ok || args.detach || remoteUrl()) {
             printResult(started, Boolean(args.json));
             return;
           }

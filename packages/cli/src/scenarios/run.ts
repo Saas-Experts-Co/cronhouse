@@ -1,13 +1,11 @@
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HARBOR_CASES } from "./cases.js";
 import { formatSuiteMarkdown } from "./report.js";
 import { MODEL } from "./helpers.js";
 import { ScenarioFail, type ScenarioRecord, type SuiteReport } from "./types.js";
-import { setupHarborWorld } from "./world.js";
-import type { SuiteCtx } from "./exec.js";
+import { setupHarborWorld, standIns } from "./world.js";
+import { TEMP_ROOT, makeTempDir, removeTempDir, type SuiteCtx } from "./exec.js";
 
 export type HarborScenarioOptions = {
   keep?: boolean;
@@ -29,19 +27,10 @@ function evidenceOf(err: unknown): Record<string, unknown> {
   return {};
 }
 
-async function destroyHome(home: string): Promise<boolean> {
-  try {
-    await rm(home, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 });
-    return !existsSync(home);
-  } catch {
-    return !existsSync(home);
-  }
-}
-
 function reportPaths(out: string | undefined): { dir: string; markdownPath: string; jsonPath: string } {
   const stamp = new Date().toISOString().replaceAll(":", "").replaceAll(".", "-");
   if (!out) {
-    const dir = path.join(os.tmpdir(), `cronhouse-harbor-report-${stamp}`);
+    const dir = path.join(TEMP_ROOT, `cronhouse-harbor-report-${stamp}`);
     return { dir, markdownPath: path.join(dir, "harbor-press.md"), jsonPath: path.join(dir, "harbor-press.json") };
   }
   if (out.endsWith(".md") || out.endsWith(".json")) {
@@ -55,16 +44,15 @@ function reportPaths(out: string | undefined): { dir: string; markdownPath: stri
 export async function runHarborScenarios(opts: HarborScenarioOptions = {}): Promise<HarborScenarioResult> {
   const startedAt = new Date().toISOString();
   const keep = Boolean(opts.keep);
-  const home = opts.home ?? (await mkdtemp(path.join(os.tmpdir(), "cronhouse-harbor-")));
+  const root = await makeTempDir("cronhouse-harbor-");
+  const home = opts.home ?? path.join(root, "home");
   const paths = reportPaths(opts.out);
-  const previousVault = process.env.CRONHOUSE_TVAULT_BIN;
   const scenarios: ScenarioRecord[] = [];
   let destroyed = false;
-  const ctx: SuiteCtx = { home, codexFound: false, vaultStub: "" };
+  const ctx: SuiteCtx = { home, codexFound: false, vaultStub: "", ...(await standIns(path.join(root, "fake"))) };
 
   try {
     await setupHarborWorld(ctx);
-    if (ctx.vaultStub) process.env.CRONHOUSE_TVAULT_BIN = ctx.vaultStub;
 
     for (const spec of HARBOR_CASES) {
       const t0 = Date.now();
@@ -123,9 +111,7 @@ export async function runHarborScenarios(opts: HarborScenarioOptions = {}): Prom
       durationMs: 0,
     });
   } finally {
-    if (previousVault === undefined) delete process.env.CRONHOUSE_TVAULT_BIN;
-    else process.env.CRONHOUSE_TVAULT_BIN = previousVault;
-    if (!keep && scenarios.every((s) => s.status === "pass")) destroyed = await destroyHome(home);
+    if (!keep && scenarios.every((s) => s.status === "pass")) destroyed = (await removeTempDir(home)) && (await removeTempDir(root));
   }
 
   const finishedAt = new Date().toISOString();

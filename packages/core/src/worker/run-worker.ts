@@ -17,6 +17,7 @@ import { getTask } from "../objects/tasks.js";
 import { secretList, secretResolve } from "../vault/tinyvault.js";
 import { taskCompletionProblem } from "../schemas/result-block.js";
 import { ok, type Result } from "../result.js";
+import { resolveInside } from "../safe-path.js";
 import { nowIso } from "../time.js";
 import type { Proposal } from "../schemas/proposal.js";
 
@@ -205,15 +206,13 @@ async function runWorkerLoop(
       },
     );
     if (turn.sessionId) sessionId = turn.sessionId;
-    await persistRun(
-      ctx,
-      {
-        ...current.data.run,
-        nativeSessionId: sessionId,
-        lastHeartbeatAt: nowIso(),
-      },
-      current.data.file,
-    );
+    // Read again: a person or the agent's own tools may have changed the run during the turn.
+    const after = await loadRun(ctx, runId);
+    if (!after.ok) return after;
+    const { file } = after.data;
+    const live = { ...after.data.run, nativeSessionId: sessionId, lastHeartbeatAt: nowIso(), resumeRequestedAt: null };
+    await persistRun(ctx, live, file);
+    if (["cancelled", "failed", "paused"].includes(live.status)) return ok({ id: runId, status: live.status });
 
     const open = await listProposals(ctx, { run: runId, status: "open" });
     const already = await listProposals(ctx, { run: runId });
@@ -225,7 +224,7 @@ async function runWorkerLoop(
           await withdrawProposal(ctx, proposal.id, "already resolved");
         }
       } else {
-        await persistRun(ctx, { ...current.data.run, status: "needs_review", nativeSessionId: sessionId }, current.data.file);
+        await persistRun(ctx, { ...live, status: "needs_review", nativeSessionId: sessionId }, file);
         return ok({ id: runId, status: "needs_review" });
       }
     }
@@ -240,14 +239,10 @@ async function runWorkerLoop(
       if (task.data.longRunning && turn.exitCode === 0) {
         await persistRun(
           ctx,
-          { ...current.data.run, status: "running", waitingCheckIn: true, lastHeartbeatAt: nowIso() },
-          current.data.file,
+          { ...live, status: "running", waitingCheckIn: true, lastHeartbeatAt: nowIso() },
+          file,
         );
         return ok({ id: runId, status: "running" });
-      }
-      const latest = await loadRun(ctx, runId);
-      if (latest.ok && latest.data.run.status === "failed") {
-        return ok({ id: runId, status: "failed" });
       }
       await failRun(ctx, runId, { reason: adapterErr || "No result block", kind: "invalid_result" });
       return ok({ id: runId, status: "failed" });
@@ -262,27 +257,23 @@ async function runWorkerLoop(
       await persistRun(
         ctx,
         {
-          ...current.data.run,
+          ...live,
           status: "running",
           waitingCheckIn: Boolean(task.data.longRunning),
           lastHeartbeatAt: nowIso(),
         },
-        current.data.file,
+        file,
       );
       return ok({ id: runId, status: "running" });
     }
     if (block.status === "failure") {
-      const latest = await loadRun(ctx, runId);
-      if (latest.ok && latest.data.run.status === "failed") {
-        return ok({ id: runId, status: "failed" });
-      }
       await failRun(ctx, runId, { reason: block.error || block.message || "failure", kind: "agent_fail" });
       return ok({ id: runId, status: "failed" });
     }
 
     if (block.outcome?.kind === "proposal") {
       if (block.outcome.proposal_id) {
-        await persistRun(ctx, { ...current.data.run, status: "needs_review" }, current.data.file);
+        await persistRun(ctx, { ...live, status: "needs_review" }, file);
         return ok({ id: runId, status: "needs_review" });
       }
       const created = await createProposal(ctx, {
@@ -302,7 +293,7 @@ async function runWorkerLoop(
     const pendingProposalStep =
       afterTask.ok &&
       afterTask.data.subtasks.some((s) => s.outcomeKind === "proposal" && s.stepStatus !== "done");
-    if (current.data.run.status === "planning" && afterTask.ok && afterTask.data.subtasks.length === 0) {
+    if (live.status === "planning" && afterTask.ok && afterTask.data.subtasks.length === 0) {
       prompt = "Call runs_setPlan with ordered steps before finishing. Each step needs a label.";
       continue;
     }
@@ -326,10 +317,15 @@ async function runWorkerLoop(
 
     const reports = block.outcome?.reports ?? [];
     const reportBodies: Array<{ path: string; filename: string; body: string }> = [];
+    const saved: Array<{ path: string; filename: string }> = [];
     for (const file of reports) {
+      // Paths are relative to output/files, but reports_write returns them relative to the run.
+      const relative = file.path.replaceAll("\\", "/").replace(/^output\/files\//, "");
+      const inside = resolveInside(path.join(root, "output", "files"), relative);
       try {
-        const body = await readFile(path.join(root, file.path), "utf8");
+        const body = inside.ok ? await readFile(inside.data, "utf8") : "";
         reportBodies.push({ path: file.path, filename: file.filename, body });
+        if (inside.ok) saved.push({ path: relative, filename: file.filename });
       } catch {
         reportBodies.push({ path: file.path, filename: file.filename, body: "" });
       }
@@ -346,7 +342,7 @@ async function runWorkerLoop(
 
     const finished = await completeSuccessfulRun(ctx, runId, {
       summary: block.message ?? undefined,
-      files: block.outcome?.reports,
+      files: saved,
     });
     if (!finished.ok) return finished;
     return ok({ id: runId, status: "completed" });

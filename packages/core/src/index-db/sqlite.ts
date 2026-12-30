@@ -3,6 +3,8 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { and, asc, eq, like, lte, sql } from "drizzle-orm";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
+import { AUTH_SQLITE_SQL, createAuthStore, type AuthDb } from "./auth-store.js";
+import * as authSchema from "./auth.sqlite.schema.js";
 import * as schema from "./sqlite.schema.js";
 import type { ListQuery, ObjectRow, ScheduleRow, SearchIndex } from "./types.js";
 
@@ -66,9 +68,13 @@ export function openSqliteIndex(sqlitePath: string): SearchIndex {
   raw.pragma("journal_mode = WAL");
   raw.pragma("busy_timeout = 5000");
   raw.exec(INIT_SQL);
+  raw.exec(AUTH_SQLITE_SQL);
   const db: BetterSQLite3Database<typeof schema> = drizzle(raw, { schema });
+  const authDb: AuthDb = { provider: "sqlite", db: drizzle(raw, { schema: authSchema }), schema: authSchema };
 
   return {
+    auth: createAuthStore(authDb),
+    authDb,
     async upsert(row) {
       db.insert(schema.objects)
         .values({

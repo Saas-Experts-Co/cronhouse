@@ -18,6 +18,8 @@ async function assetsRoot(ctx: Ctx, projectSlug: string): Promise<Result<string>
   return ok(projectAssetsDir(ctx.home, project.data.slug));
 }
 
+const isFile = async (file: string) => (await stat(file).catch(() => null))?.isFile() ?? false;
+
 async function readSummary(file: string): Promise<string | null> {
   try {
     return (await readFile(`${file}.summary.txt`, "utf8")).trim() || null;
@@ -74,6 +76,7 @@ export async function putAsset(
   if (!root.ok) return root;
   const dest = resolveInside(root.data, relPath);
   if (!dest.ok) return dest;
+  if (!(await isFile(localFile))) return err("not_found", `File not found: ${localFile}`);
   await mkdir(path.dirname(dest.data), { recursive: true });
   await cp(localFile, dest.data);
   const s = await stat(dest.data);
@@ -94,6 +97,7 @@ export async function getAsset(
   if (!root.ok) return root;
   const src = resolveInside(root.data, relPath);
   if (!src.ok) return src;
+  if (!(await isFile(src.data))) return err("not_found", `Asset not found: ${relPath}`);
   if (outFile) {
     await mkdir(path.dirname(outFile), { recursive: true });
     await cp(src.data, outFile);
@@ -114,6 +118,7 @@ export async function moveAsset(
   const dest = resolveInside(root.data, to);
   if (!src.ok) return src;
   if (!dest.ok) return dest;
+  if (!(await isFile(src.data))) return err("not_found", `Asset not found: ${from}`);
   await mkdir(path.dirname(dest.data), { recursive: true });
   await rename(src.data, dest.data);
   try {

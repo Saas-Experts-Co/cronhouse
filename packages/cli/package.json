@@ -7,6 +7,10 @@
   "engines": {
     "node": ">=20.11.0"
   },
+  "bin": {
+    "cronhouse": "./dist/bin.js",
+    "crh": "./dist/bin.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -21,14 +25,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test src/cli.test.ts src/scenarios.test.ts"
+    "test": "tsx --test src/matrix.test.ts",
+    "test:harbor": "tsx --test src/scenarios.test.ts"
   },
   "dependencies": {
     "@cronhouse/core": "workspace:*",
+    "@cronhouse/proxy": "workspace:*",
     "citty": "^0.1.6"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.0",
+    "better-sqlite3": "^11.10.0",
+    "postgres": "^3.4.12",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2"
   }

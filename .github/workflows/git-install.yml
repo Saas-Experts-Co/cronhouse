@@ -1,0 +1,51 @@
+name: Git install package
+
+on:
+  push:
+    branches:
+      - 'release-source/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/package-git-install.mjs "$RUNNER_TEMP/git-package"
+      - name: Verify a global install from Git
+        shell: bash
+        run: |
+          git init "$RUNNER_TEMP/git-package"
+          git -C "$RUNNER_TEMP/git-package" add .
+          git -C "$RUNNER_TEMP/git-package" -c user.name=CI -c user.email=ci@example.invalid commit -m "Build install package"
+          npm install --global --prefix "$RUNNER_TEMP/install" "git+file://$RUNNER_TEMP/git-package"
+          export PATH="$RUNNER_TEMP/install/bin:$PATH"
+          export CRONHOUSE_HOME="$RUNNER_TEMP/cronhouse-home"
+          crh init --driver sqlite
+          cronhouse project get default
+          crh config set proxy.port 0
+          crh daemon start --foreground &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" || true' EXIT
+          for attempt in {1..20}; do
+            listen_url="$(crh daemon status --json | node -pe "JSON.parse(require('node:fs').readFileSync(0)).listenUrl || ''")"
+            if [ -n "$listen_url" ]; then break; fi
+            sleep 1
+          done
+          test -n "$listen_url"
+          status="$(curl --silent --show-error --max-time 5 --cacert "$CRONHOUSE_HOME/certs/proxy.crt" --output /dev/null --write-out '%{http_code}' "$listen_url/v1/auth/me")"
+          test "$status" = 401
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cronhouse-git-package
+          path: ${{ runner.temp }}/git-package

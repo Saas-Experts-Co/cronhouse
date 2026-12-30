@@ -1,3 +1,4 @@
+import type { CronhouseApi } from "@cronhouse/core";
 import { defineCommand } from "citty";
 import { fileArg, homeArg, jsonArg, type CliArgs } from "../args.js";
 import { loadBody } from "../body.js";
@@ -332,8 +333,63 @@ export const project = defineCommand({
         });
       },
     }),
+    access: defineCommand({
+      meta: { name: "access", description: "List members and project admins" },
+      args: { home: homeArg, json: jsonArg, id: { type: "positional", required: true } },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printAccess(await a.projects.access(String(args.id)), Boolean(args.json));
+        });
+      },
+    }),
+    grant: defineCommand({
+      meta: { name: "grant", description: "Give a user access to a project" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        id: { type: "positional", required: true },
+        user: { type: "string", required: true },
+        admin: { type: "boolean", description: "Make the user a project admin" },
+      },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printAccess(
+            await a.projects.grant(String(args.id), {
+              slug: String(args.user),
+              role: args.admin ? "admin" : "member",
+            }),
+            Boolean(args.json),
+          );
+        });
+      },
+    }),
+    revoke: defineCommand({
+      meta: { name: "revoke", description: "Remove a user's access to a project" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        id: { type: "positional", required: true },
+        user: { type: "string", required: true },
+      },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printAccess(await a.projects.revoke(String(args.id), String(args.user)), Boolean(args.json));
+        });
+      },
+    }),
   },
 });
+
+type AccessResult = Awaited<ReturnType<CronhouseApi["projects"]["access"]>>;
+
+/** The table view lists one user per line. JSON output keeps the full record. */
+function printAccess(result: AccessResult, asJson: boolean): void {
+  if (!result.ok || asJson) {
+    printResult(result, asJson);
+    return;
+  }
+  printResult({ ok: true, data: result.data.users.map((u) => ({ slug: u.slug, title: u.role })) }, false);
+}
 
 export const asset = defineCommand({
   meta: { name: "asset", description: "Project files" },

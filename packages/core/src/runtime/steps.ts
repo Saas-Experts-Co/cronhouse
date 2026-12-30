@@ -169,6 +169,10 @@ export async function resumeRun(ctx: Ctx, runId: string): Promise<Result<{ id: s
   const loaded = await loadRun(ctx, runId);
   if (!loaded.ok) return loaded;
   if (loaded.data.run.status !== "paused") return err("conflict", "Run is not paused");
-  await persistRun(ctx, { ...loaded.data.run, status: "running", pauseRequestedAt: null }, loaded.data.file);
+  await persistRun(
+    ctx,
+    { ...loaded.data.run, status: "running", pauseRequestedAt: null, resumeRequestedAt: nowIso() },
+    loaded.data.file,
+  );
   return ok({ id: runId });
 }

@@ -1,6 +1,6 @@
 /**
  * Parse `follow_on_steps` from proposal payloads (including `choice_set`).
- * Port of BoastOS `proposalFollowOnSteps` — pure, no I/O.
+ * Pure, no I/O.
  */
 
 export type FollowOnStepInput = {

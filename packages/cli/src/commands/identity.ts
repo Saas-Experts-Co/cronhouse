@@ -1,8 +1,10 @@
+import { err } from "@cronhouse/core";
 import { defineCommand } from "citty";
 import { readFile } from "node:fs/promises";
 import { homeArg, jsonArg, type CliArgs } from "../args.js";
 import { withApi } from "../home.js";
-import { printResult, readStdinJson } from "../print.js";
+import { readPassword } from "../password.js";
+import { printResult, readStdinText } from "../print.js";
 
 export const user = defineCommand({
   meta: { name: "user", description: "People records" },
@@ -46,8 +48,12 @@ export const user = defineCommand({
         name: { type: "string" },
         role: { type: "string", default: "viewer" },
         "avatar-url": { type: "string" },
+        password: { type: "string", description: "Optional. Leave the value off to be asked" },
+        "password-stdin": { type: "boolean", description: "Read the password from stdin" },
       },
       async run({ args }: { args: CliArgs }) {
+        const password = await readPassword(args, { required: false, confirm: true });
+        if (!password.ok) return printResult(password, Boolean(args.json));
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(
             await a.users.create({
@@ -56,6 +62,7 @@ export const user = defineCommand({
               name: args.name,
               role: (args.role as "owner" | "operator" | "viewer") ?? "viewer",
               avatarUrl: args["avatar-url"],
+              password: password.data,
             }),
             Boolean(args.json),
           );
@@ -103,6 +110,23 @@ export const user = defineCommand({
         });
       },
     }),
+    passwd: defineCommand({
+      meta: { name: "passwd", description: "Set a password and sign the user out everywhere" },
+      args: {
+        home: homeArg,
+        json: jsonArg,
+        id: { type: "positional", required: true },
+        password: { type: "string", description: "Leave the value off to be asked" },
+        "password-stdin": { type: "boolean", description: "Read the password from stdin" },
+      },
+      async run({ args }: { args: CliArgs }) {
+        const password = await readPassword(args, { required: true, confirm: true });
+        if (!password.ok) return printResult(password, Boolean(args.json));
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.users.setPassword(String(args.id), password.data ?? ""), Boolean(args.json));
+        });
+      },
+    }),
   },
 });
 
@@ -145,7 +169,8 @@ export const secret = defineCommand({
       async run({ args }: { args: CliArgs }) {
         let value = "";
         if (args["from-file"]) value = await readFile(args["from-file"], "utf8");
-        else value = String((await readStdinJson()) ?? "");
+        else if (!process.stdin.isTTY) value = (await readStdinText()).replace(/\r?\n$/, "");
+        if (!value) return printResult(err("invalid_object", "Pass the value on stdin or with --from-file"), Boolean(args.json));
         await withApi(args.home, Boolean(args.json), async (a) => {
           printResult(
             await a.secrets.set(String(args.name), value, {

@@ -4,7 +4,7 @@ import { listJsonFiles } from "../fs-list.js";
 import { newId } from "../ids.js";
 import { readJsonFile, writeJsonFile } from "../json-file.js";
 import { tagPath } from "../paths.js";
-import { err, ok, type Result } from "../result.js";
+import { defined, err, ok, type Result } from "../result.js";
 import { tagSchema, type Tag } from "../schemas/tag.js";
 import { nowIso } from "../time.js";
 
@@ -74,7 +74,7 @@ export async function updateTag(
 ): Promise<Result<Tag>> {
   const current = await getTag(ctx, slugOrId);
   if (!current.ok) return current;
-  return persistTag(ctx, { ...current.data, ...patch, updatedAt: nowIso() });
+  return persistTag(ctx, { ...current.data, ...defined(patch), updatedAt: nowIso() });
 }
 
 export async function reorderTags(ctx: Ctx, slugs: string[]): Promise<Result<Tag[]>> {

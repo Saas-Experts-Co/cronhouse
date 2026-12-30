@@ -10,6 +10,11 @@ export function err(code: string, error: string): Err {
   return { ok: false, error, code };
 }
 
+/** Drops keys whose value is undefined, so an omitted flag keeps the stored value. */
+export function defined<T extends object>(patch: T): Partial<T> {
+  return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
 export function isErr<T>(value: Result<T>): value is Err {
   return value.ok === false;
 }

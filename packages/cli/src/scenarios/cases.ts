@@ -1,5 +1,6 @@
+import path from "node:path";
 import { expectFail, expectMatch, expectNoMatch, expectOk, sh, type SuiteCtx } from "./exec.js";
-import { asList, grepTree, MODEL, PROJECT, requireCodex, runRoot, writeBody, writeSecretFile } from "./helpers.js";
+import { agentCalls, asList, grepTree, MODEL, PROJECT, readUtf8, requireCodex, runRoot, writeBody, writeSecretFile } from "./helpers.js";
 import { assert } from "./types.js";
 
 export type CaseFn = (ctx: SuiteCtx) => Promise<{
@@ -80,7 +81,7 @@ async function scenario52(ctx: SuiteCtx) {
     contextFiles: ["stock.csv"],
     model: MODEL,
     outcomeKind: "report",
-    description: "List SKUs whose on-hand is strictly below reorder.",
+    description: "List SKUs whose on-hand is strictly below reorder. @@fake:stock",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -100,7 +101,7 @@ async function scenario52(ctx: SuiteCtx) {
     "task create",
   );
   const run = expectOk<IdRow>(
-    await sh(ctx, ["task", "run", task.id, "--model", MODEL], { timeoutMs: 600_000 }),
+    await sh(ctx, ["task", "run", task.id, "--model", MODEL]),
     "task run",
   );
   assert(run.status === "completed", "run did not complete", { run });
@@ -112,6 +113,10 @@ async function scenario52(ctx: SuiteCtx) {
   const blob = `${report.summary ?? ""}\n${JSON.stringify(report)}`;
   assert(/SKU-104/.test(blob) && /SKU-221/.test(blob), "report missing below-threshold SKUs", { report });
   assert(!/SKU-110/.test(blob), "threshold SKU-110 leaked into the report", { report });
+  const [turn] = await agentCalls(ctx, "stock");
+  assert(turn.argv.includes(MODEL), "Codex was not given the model", { argv: turn.argv });
+  const written = await readUtf8(path.join(runRoot(ctx, task.id, run.id), "output", "files", "skus.md"));
+  assert(/SKU-104/.test(written), "report file is not under the run output", { written });
   const notices = asList<IdRow>(
     expectOk(await sh(ctx, ["notification", "list", "--kind", "run_succeeded", "--user", "jasen"]), "notices"),
   );
@@ -138,7 +143,7 @@ async function scenario53(ctx: SuiteCtx) {
       { title: "Propose the below-threshold SKUs as an HTML form", outcomeKind: "proposal" },
       { title: "Write an exceptions report that lists only the approved SKUs", outcomeKind: "report" },
     ],
-    description: "Do not place supplier orders. Stop for approval before the report.",
+    description: "Do not place supplier orders. Stop for approval before the report. @@fake:reorder",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -158,7 +163,7 @@ async function scenario53(ctx: SuiteCtx) {
     "task create",
   );
   const run = expectOk<IdRow>(
-    await sh(ctx, ["task", "run", task.id, "--model", MODEL], { timeoutMs: 600_000 }),
+    await sh(ctx, ["task", "run", task.id, "--model", MODEL]),
     "task run",
   );
   const waiting = expectOk<IdRow>(await sh(ctx, ["task", "get", task.id]), "task get");
@@ -166,7 +171,9 @@ async function scenario53(ctx: SuiteCtx) {
   const proposals = asList<{ id: string; payload?: { html?: string } }>(
     expectOk(await sh(ctx, ["proposal", "list", "--run", run.id]), "proposal list"),
   );
-  assert(proposals[0], "no proposal");
+  assert(proposals.length === 1 && proposals[0], "expected one proposal", { proposals });
+  const asked = (await agentCalls(ctx, "reorder")).filter((c) => c.name === "proposals_create");
+  assert(asked.length === 1 && asked[0].result.ok, "the proposal did not come from the agent", { asked });
   const html = String(proposals[0].payload?.html ?? JSON.stringify(proposals[0]));
   assert(/SKU-104/.test(html) && /SKU-221/.test(html), "proposal missing SKUs", { html });
   assert(!/SKU-110/.test(html), "proposal listed the threshold SKU", { html });
@@ -177,9 +184,12 @@ async function scenario53(ctx: SuiteCtx) {
   const approved = expectOk<IdRow>(await sh(ctx, ["proposal", "approve", proposals[0].id]), "proposal approve");
   assert(approved.status === "approved", "proposal not approved", { approved });
   const finished = expectOk<IdRow>(
-    await sh(ctx, ["run-worker", "--run-id", run.id], { timeoutMs: 600_000 }),
+    await sh(ctx, ["run-worker", "--run-id", run.id]),
     "run-worker resume",
   );
+  assert(finished.status === "completed", "run did not complete after approval", { finished });
+  const outcome = JSON.stringify(expectOk(await sh(ctx, ["report", "list", "--run", run.id, "--type", "task_outcome"]), "report list"));
+  assert(/SKU-104/.test(outcome) && /SKU-221/.test(outcome) && !/SKU-110/.test(outcome), "final report lists the wrong SKUs", { outcome });
 
   return {
     trigger: "task run; proposal approve",
@@ -213,6 +223,7 @@ async function scenario54(ctx: SuiteCtx) {
       { title: "Propose a queue choice", outcomeKind: "proposal" },
       { title: "Report only the tickets in the approved queue", outcomeKind: "report" },
     ],
+    description: "Group the tickets, ask which queue to work, then report on that queue. @@fake:tickets",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -231,21 +242,22 @@ async function scenario54(ctx: SuiteCtx) {
     ]),
     "task create",
   );
-  expectOk(await sh(ctx, ["task", "run", task.id, "--model", MODEL], { timeoutMs: 600_000 }), "task run");
+  expectOk(await sh(ctx, ["task", "run", task.id, "--model", MODEL]), "task run");
   const runs = asList<IdRow>(expectOk(await sh(ctx, ["run", "list", "--task", task.id]), "run list"));
   assert(runs[0], "missing run");
   const proposals = asList<{ id: string }>(
     expectOk(await sh(ctx, ["proposal", "list", "--run", runs[0].id]), "proposal list"),
   );
   assert(proposals[0], "no proposal");
-  const approved = expectOk<{ status?: string; resolutionPayload?: { choice?: string[] } }>(
+  const approved = expectOk<{ status?: string; resolutionPayload?: { choices?: Array<{ id: string }> } }>(
     await sh(ctx, ["proposal", "approve", proposals[0].id, "--choice", "Access"]),
     "approve Access",
   );
-  assert(JSON.stringify(approved.resolutionPayload?.choice) === JSON.stringify(["Access"]), "choice was not Access", {
-    approved,
-  });
-  expectOk(await sh(ctx, ["run-worker", "--run-id", runs[0].id], { timeoutMs: 600_000 }), "run-worker resume");
+  const kept = approved.resolutionPayload?.choices?.map((c) => c.id);
+  assert(JSON.stringify(kept) === JSON.stringify(["Access"]), "choice was not Access", { approved });
+  expectOk(await sh(ctx, ["run-worker", "--run-id", runs[0].id]), "run-worker resume");
+  const last = (await agentCalls(ctx, "tickets")).filter((c) => c.kind === "turn").at(-1);
+  assert(/Access/.test(last.prompt) && last.argv.includes("resume"), "the agent was not told the approved queue", { last });
   const reports = asList<{ id: string; summary?: string | null }>(
     expectOk(await sh(ctx, ["report", "list", "--run", runs[0].id, "--type", "task_outcome"]), "report list"),
   );
@@ -272,7 +284,7 @@ async function scenario55(ctx: SuiteCtx) {
     stepSkillSlug: "listing-review",
     contextFiles: ["events.json", "style.md"],
     model: MODEL,
-    description: "Name listings that lack a registration URL.",
+    description: "Name listings that lack a registration URL. @@fake:listings",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -303,7 +315,7 @@ async function scenario55(ctx: SuiteCtx) {
   assert(runId, "tick returned no run id", { tick });
   requireCodex(ctx);
   const finished = expectOk<IdRow>(
-    await sh(ctx, ["run-worker", "--run-id", runId], { timeoutMs: 600_000 }),
+    await sh(ctx, ["run-worker", "--run-id", runId]),
     "run-worker",
   );
   const reports = asList<{ summary?: string | null }>(
@@ -312,6 +324,8 @@ async function scenario55(ctx: SuiteCtx) {
   const blob = JSON.stringify(reports);
   assert(/EVT-2/.test(blob) && /EVT-4/.test(blob), "missing event ids", { reports });
   assert(!/EVT-1/.test(blob) && !/EVT-3/.test(blob), "complete listings leaked", { reports });
+  const later = expectOk<{ started: string[] }>(await sh(ctx, ["schedule", "tick"]), "tick after the run");
+  assert(later.started.length === 0, "a finished one-time task started again", { later });
 
   return {
     trigger: "schedule tick; run-worker",
@@ -324,7 +338,7 @@ async function scenario56(ctx: SuiteCtx) {
   requireCodex(ctx);
   const file = await writeBody(ctx, "5.6.json", {
     model: MODEL,
-    description: "The staged file brief.md is required. If it is absent, fail. Do not invent a brief.",
+    description: "The staged file brief.md is required. If it is absent, fail. Do not invent a brief. @@fake:brief",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -344,11 +358,12 @@ async function scenario56(ctx: SuiteCtx) {
     "task create",
   );
   const failedRun = expectOk<IdRow>(
-    await sh(ctx, ["task", "run", task.id, "--model", MODEL], { timeoutMs: 600_000 }),
+    await sh(ctx, ["task", "run", task.id, "--model", MODEL]),
     "task run",
   );
-  const got = expectOk<IdRow>(await sh(ctx, ["run", "get", failedRun.id]), "run get");
+  const got = expectOk<IdRow & { failureText?: string }>(await sh(ctx, ["run", "get", failedRun.id]), "run get");
   assert(got.status === "failed", "first run was not failed", { got, failedRun });
+  assert(/brief\.md/.test(got.failureText ?? ""), "the failure does not name the missing file", { got });
   const reports = asList<IdRow>(
     expectOk(await sh(ctx, ["report", "list", "--run", failedRun.id, "--type", "run_failure"]), "failure reports"),
   );
@@ -364,7 +379,7 @@ async function scenario56(ctx: SuiteCtx) {
   );
   assert(chat.scope?.runId === failedRun.id, "chat is not scoped to the failed run", { chat });
   expectOk(
-    await sh(ctx, ["chat", "send", chat.id, "--message", "What file is missing?"], { timeoutMs: 600_000 }),
+    await sh(ctx, ["chat", "send", chat.id, "--message", "What file is missing? @@fake:why-failed"]),
     "chat send",
   );
   const still = expectOk<IdRow>(await sh(ctx, ["task", "get", task.id]), "task after chat");
@@ -378,9 +393,10 @@ async function scenario56(ctx: SuiteCtx) {
   );
   assert(retried.priorFailedRunId === failedRun.id, "retry did not point at the failed run", { retried });
   const finished = expectOk<IdRow>(
-    await sh(ctx, ["run-worker", "--run-id", retried.id], { timeoutMs: 600_000 }),
+    await sh(ctx, ["run-worker", "--run-id", retried.id]),
     "retry worker",
   );
+  assert(finished.status === "completed", "retry did not complete with the brief attached", { finished });
 
   return {
     trigger: "task run fail; chat; run retry",
@@ -474,7 +490,7 @@ async function scenario58(ctx: SuiteCtx) {
   requireCodex(ctx);
   const file = await writeBody(ctx, "5.8.json", {
     model: MODEL,
-    description: "Resolve DUMMY_TOKEN. Report only project or workspace. Do not print the value.",
+    description: "Resolve DUMMY_TOKEN. Report only project or workspace. Do not print the value. @@fake:vault",
   });
   const task = expectOk<IdRow>(
     await sh(ctx, [
@@ -494,7 +510,7 @@ async function scenario58(ctx: SuiteCtx) {
     "task create",
   );
   const run = expectOk<IdRow>(
-    await sh(ctx, ["task", "run", task.id, "--model", MODEL], { timeoutMs: 600_000 }),
+    await sh(ctx, ["task", "run", task.id, "--model", MODEL]),
     "task run",
   );
   const reports = asList<{ summary?: string | null }>(
@@ -504,6 +520,8 @@ async function scenario58(ctx: SuiteCtx) {
   assert(/project/i.test(blob), "report does not say project", { reports });
   const leaks = await grepTree(runRoot(ctx, task.id, run.id), ["project-harbor", "workspace-home"]);
   assert(leaks.length === 0, "secret values leaked into the run tree", { leaks });
+  const seen = JSON.stringify(await agentCalls(ctx, "vault"));
+  assert(!/project-harbor|workspace-home/.test(seen), "the agent was given a secret value");
 
   return {
     trigger: "secret resolve; task run",
@@ -522,15 +540,15 @@ async function scenario61(ctx: SuiteCtx) {
   );
   assert(chat.mode === "plan", "chat is not plan mode", { chat });
   const sent = expectOk<{ reply?: string }>(
-    await sh(ctx, ["chat", "send", chat.id, "--message", "Draft a task that thanks a subscriber."], {
-      timeoutMs: 600_000,
-    }),
+    await sh(ctx, ["chat", "send", chat.id, "--message", "Draft a task that thanks a subscriber. @@fake:plan-draft"]),
     "chat send",
   );
   const after = asList<IdRow>(
     expectOk(await sh(ctx, ["task", "list", "--project", PROJECT, "--include-deleted"]), "list after"),
   );
   assert(after.length === before.length, "plan mode wrote a task", { before: before.length, after: after.length });
+  const tried = (await agentCalls(ctx, "plan-draft")).find((c) => c.kind === "tool");
+  assert(tried?.result?.ok === false, "plan mode did not refuse the write", { tried });
 
   return {
     trigger: "chat start --plan",
@@ -558,8 +576,7 @@ async function scenario62(ctx: SuiteCtx) {
   expectOk(
     await sh(
       ctx,
-      ["chat", "send", createChat.id, "--message", "Add a task titled Catalog leftover SKUs."],
-      { timeoutMs: 600_000 },
+      ["chat", "send", createChat.id, "--message", "Add a task titled Catalog leftover SKUs. @@fake:add-task"],
     ),
     "chat send",
   );

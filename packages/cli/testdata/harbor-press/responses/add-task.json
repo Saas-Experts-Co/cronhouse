@@ -1,0 +1,8 @@
+{
+  "turns": [
+    {
+      "tools": [{ "name": "tasks_create", "args": { "title": "Catalog leftover SKUs", "project": "harbor-press" } }],
+      "say": "I added the task Catalog leftover SKUs. It has no assignee and no schedule."
+    }
+  ]
+}

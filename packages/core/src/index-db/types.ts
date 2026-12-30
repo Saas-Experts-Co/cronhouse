@@ -1,3 +1,5 @@
+import type { AuthDb, AuthStore } from "./auth-store.js";
+
 export type ObjectType =
   | "user"
   | "channel"
@@ -50,6 +52,9 @@ export type ListQuery = {
 };
 
 export interface SearchIndex {
+  /** Sign-in rows. They live only in this database, so an index rebuild must leave them alone. */
+  auth: AuthStore;
+  authDb: AuthDb;
   upsert(row: ObjectRow): Promise<void>;
   remove(id: string): Promise<void>;
   get(id: string): Promise<ObjectRow | null>;

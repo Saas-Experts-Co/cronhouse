@@ -9,6 +9,7 @@ import { getTask } from "../objects/tasks.js";
 import { adapterFor, extractAdapterError, runAdapterTurn } from "../adapters/index.js";
 import { loadRun, persistRun, runRootFromFile } from "./store.js";
 import { listRuns } from "./runs.js";
+import { readRunEvents, readRunStdout } from "./run-output.js";
 
 export type FailureAnalysis = NonNullable<Run["failureAnalysis"]>;
 
@@ -83,9 +84,10 @@ async function readTail(file: string, budget: number): Promise<string> {
 async function collectRunEvidence(root: string): Promise<string> {
   const logs = path.join(root, "logs");
   const chunks: string[] = [];
-  const stdout = await readTail(path.join(logs, "stdout.log"), LOG_BUDGET);
+  const stdout = (await readRunStdout(root)).toString("utf8").slice(-LOG_BUDGET);
   const stderr = await readTail(path.join(logs, "stderr.log"), Math.floor(LOG_BUDGET / 3));
-  const events = await readTail(path.join(root, "events.jsonl"), Math.floor(LOG_BUDGET / 3));
+  const events = (await readRunEvents(root)).map((event) => typeof event === "string" ? event : JSON.stringify(event))
+    .join("\n").slice(-Math.floor(LOG_BUDGET / 3));
   if (stdout.trim()) chunks.push("## stdout.log\n\n```\n" + stdout.trim() + "\n```");
   if (stderr.trim()) chunks.push("## stderr.log\n\n```\n" + stderr.trim() + "\n```");
   if (events.trim()) chunks.push("## events.jsonl\n\n```\n" + events.trim() + "\n```");

@@ -1,7 +1,7 @@
 import type { Ctx } from "../context.js";
 import { newId } from "../ids.js";
 import { writeJsonFile } from "../json-file.js";
-import { taskPath } from "../paths.js";
+import { skillDir, taskPath } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
 import type { Subtask, Task } from "../schemas/task.js";
 import { nowIso } from "../time.js";
@@ -10,6 +10,7 @@ import { listSkills, nativeSkillPath } from "../objects/skills.js";
 import { loadRun, persistRun } from "./store.js";
 import { access } from "node:fs/promises";
 import path from "node:path";
+import { skillInScope, snapshotSkill } from "./stage-skill.js";
 
 export type PlannerStep = {
   label: string;
@@ -42,11 +43,14 @@ export async function materializeTaskStepPlan(
   if (!loaded.ok) return loaded;
   const catalog = new Set<string>();
   const runtime = loaded.data.run.runtime;
-  const listed = await listSkills(ctx, { enabled: true, runtime, agent: task.data.assignedAgentSlug ?? undefined });
+  const agent = (await ctx.index.get(input.runId))?.assigneeSlug ?? undefined;
+  const work = path.join(path.dirname(loaded.data.file), "work");
+  const requested = new Set(input.steps.filter((step) => step.label?.trim()).map((step) => step.skill_slug?.trim()));
+  const listed = await listSkills(ctx, { enabled: true, runtime });
   if (listed.ok) for (const skill of listed.data) {
-    if (skill.channelSlug && skill.channelSlug !== task.data.channelSlug) continue;
-    const work = path.join(path.dirname(loaded.data.file), "work");
-    if (loaded.data.run.nativeAgent && !(await access(path.join(nativeSkillPath(work, runtime, skill.slug), "SKILL.md")).then(() => true, () => false))) continue;
+    if (!requested.has(skill.slug) || !skillInScope(skill, agent, task.data.channelSlug)) continue;
+    const staged = await access(path.join(nativeSkillPath(work, runtime, skill.slug), "SKILL.md")).then(() => true, () => false);
+    if (!staged && !(await access(path.join(skillDir(ctx.home, skill.slug), "SKILL.md")).then(() => true, () => false))) continue;
     catalog.add(skill.slug);
   }
   const valid = validateTaskStepPlan(input.steps, catalog);
@@ -118,6 +122,11 @@ export async function materializeTaskStepPlan(
     ordinal += 1;
   }
 
+  try {
+    for (const slug of catalog) await snapshotSkill(ctx, work, runtime, slug);
+  } catch {
+    return err("io", "Cannot stage a skill selected by the plan");
+  }
   const next: Task = { ...task.data, subtasks: nextSubtasks, updatedAt: now };
   const written = await writeJsonFile(taskPath(ctx.home, next.projectSlug, next.id), next);
   if (!written.ok) return err("io", written.error);

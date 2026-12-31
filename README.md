@@ -27,7 +27,7 @@ Cronhouse is a CLI task harness for teams using Codex or Claude Code. Assign a t
 
 ## How it works
 
-A task holds the brief, inputs, assignee, and steps. Running a task creates a separate record, so you can compare outcomes across runs or see where a run stopped.
+A task holds the brief, inputs, assignee, and steps. Running a task creates a separate record, so you can compare outcomes across runs or see where a run stopped. Finished runs keep a directory of work files. An owner can set how many days those directories stay and what happens next: delete them, zip them into `workspace/run-archive/`, or move them into `workspace/run-backup/`.
 
 For example, a marketing team can ask an agent to draft a blog post and pause the run for an editor's approval before publishing. The editor's decision stays with the proposal, and the team can use the outcome report to improve the next run.
 
@@ -272,6 +272,9 @@ Replace placeholders such as `<task-id>` with the IDs shown by the matching list
 | Find a task's runs | `crh run list --task <task-id>` |
 | Inspect run activity | `crh run events <run-id> --json` |
 | Cancel a run | `crh run cancel <run-id>` |
+| Keep finished runs for 30 days | `crh config set runs.keepForDays 30` |
+| Zip expired runs into the workspace archive | `crh config set runs.onExpire zip` |
+| Apply run retention now | `crh run prune` |
 | Inspect a channel's stages and notification rules | `crh channel get operations --json` |
 | Find decisions waiting for review | `crh proposal list --status open` |
 | See what needs attention | `crh notification list --unread` |

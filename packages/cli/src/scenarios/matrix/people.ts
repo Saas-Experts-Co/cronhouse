@@ -191,6 +191,7 @@ async function rbac(w: World): Promise<void> {
     for (const argv of [
       ["config", "get"],
       ["config", "set", "timezone", "UTC"],
+      ["run", "prune"],
       ["index", "rebuild"],
       ["user", "create", "--email", "x@test.example", "--slug", "x"],
       ["user", "update", "pat", "--role", "owner"],

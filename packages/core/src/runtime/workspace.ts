@@ -1,16 +1,17 @@
 import { createHash } from "node:crypto";
-import { cp, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeKind } from "../adapters/types.js";
 import type { Ctx } from "../context.js";
 import { ensureDir, writeJsonFile } from "../json-file.js";
 import { listAgents } from "../objects/agents.js";
-import { listSkills, nativeSkillPath, publishWorkspaceSkill } from "../objects/skills.js";
-import { homePaths, skillDir } from "../paths.js";
+import { listSkills, publishWorkspaceSkill } from "../objects/skills.js";
+import { homePaths } from "../paths.js";
 import { err, ok, type Result } from "../result.js";
 import type { Agent } from "../schemas/agent.js";
 import { loadNativeDefinition, nativeAgentFolder, nativeRuntimes, type NativeDefinition } from "./agent-defs.js";
 import { slugSchema } from "../schemas/shared.js";
+import { skillInScope, snapshotSkill } from "./stage-skill.js";
 
 const fingerprint = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -71,11 +72,11 @@ export async function publishProjectWorkspaces(ctx: Ctx): Promise<void> {
 export async function prepareRuntimeWorkspace(
   ctx: Ctx,
   work: string,
-  scope: { runtime: RuntimeKind; agent?: Agent; project?: string; channel?: string | null; selected?: NativeDefinition },
+  scope: { runtime: RuntimeKind; agent?: Agent; project?: string; channel?: string | null; selected?: NativeDefinition; taskSkills?: ReadonlySet<string> },
 ): Promise<Result<void>> {
   const root = homePaths(ctx.home).workspace;
-  const { runtime, agent, project, channel, selected } = scope;
-  const listedAgents = await listAgents(ctx, { runtime, status: "active" });
+  const { runtime, agent, project, channel, selected, taskSkills } = scope;
+  const listedAgents = taskSkills ? ok(agent ? [agent] : []) : await listAgents(ctx, { runtime, status: "active" });
   if (!listedAgents.ok) return listedAgents;
   const listedSkills = await listSkills(ctx, { enabled: true, runtime });
   if (!listedSkills.ok) return listedSkills;
@@ -104,13 +105,9 @@ export async function prepareRuntimeWorkspace(
       await writeFile(path.join(folder, `${name}${extension}`), definition.text);
     }
     for (const skill of listedSkills.data) {
-      if (skill.agentSlug && skill.agentSlug !== agent?.slug) continue;
-      if (skill.channelSlug && skill.channelSlug !== channel) continue;
-      const source = skillDir(ctx.home, skill.slug);
-      await cp(source, nativeSkillPath(work, runtime, skill.slug), {
-        recursive: true,
-        filter: (file) => file !== path.join(source, "skill.json"),
-      });
+      if (!skillInScope(skill, agent?.slug, channel)) continue;
+      if (taskSkills && !taskSkills.has(skill.slug) && !skill.agentSlug) continue;
+      await snapshotSkill(ctx, work, runtime, skill.slug);
     }
     return ok(undefined);
   } catch (error) {

@@ -75,6 +75,7 @@ import {
 } from "./objects/tasks.js";
 import { addComment, listComments } from "./objects/comments.js";
 import { cancelRun, getRun, listRunEvents, listRuns, retryRun, startRun } from "./runtime/runs.js";
+import { pruneExpiredRuns } from "./runtime/run-retention.js";
 import { failRun, pauseRun, resumeRun, setStep, spawnSubtask } from "./runtime/steps.js";
 import { analyzeFailedRun } from "./runtime/failure-analysis.js";
 import {
@@ -222,6 +223,7 @@ function bindFullApi(ctx: Ctx) {
       resume: (id: string) => resumeRun(ctx, id),
       cancel: (id: string, reason?: string) => cancelRun(ctx, id, reason),
       retry: (id: string, opts?: Parameters<typeof retryRun>[2]) => retryRun(ctx, id, opts),
+      pruneExpired: () => pruneExpiredRuns(ctx),
       setStep: (input: Parameters<typeof setStep>[1]) => setStep(ctx, input),
       fail: (id: string, input?: Parameters<typeof failRun>[2]) => failRun(ctx, id, input),
       analyzeFailure: (id: string) => analyzeFailedRun(ctx, id),

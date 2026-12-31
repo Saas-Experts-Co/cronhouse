@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import type { Ctx } from "../context.js";
 import { adapterFor, extractAdapterError, isRetryableAdapterError, runAdapterTurn } from "../adapters/index.js";
 import { writeMcpWorkspace, writeResultSchema } from "../adapters/mcp-launch.js";
-import { currentStepSkillSlug, stageStepSkill } from "../runtime/stage-skill.js";
+import { currentStepSkillSlug, skillInScope, stageStepSkill } from "../runtime/stage-skill.js";
 import { reviewSuccessfulTurn } from "../runtime/completion-review.js";
 import { readFile } from "node:fs/promises";
 import { dumpFromTask, formatTaskRunDump } from "../runtime/briefing.js";
@@ -11,9 +11,10 @@ import { failRun } from "../runtime/steps.js";
 import { completeSuccessfulRun } from "../runtime/complete.js";
 import { createProposal, listProposals, withdrawProposal } from "../runtime/proposals.js";
 import { loadRun, persistRun, runRootFromFile } from "../runtime/store.js";
-import { appendJsonl, readJsonFile } from "../json-file.js";
+import { readJsonFile } from "../json-file.js";
 import { acquireLock, releaseLock } from "../lockfile.js";
 import { getTask } from "../objects/tasks.js";
+import { listSkills } from "../objects/skills.js";
 import { secretList, secretResolve } from "../vault/tinyvault.js";
 import { taskCompletionProblem } from "../schemas/result-block.js";
 import { ok, type Result } from "../result.js";
@@ -22,6 +23,7 @@ import { nowIso } from "../time.js";
 import type { Proposal } from "../schemas/proposal.js";
 import { nativeAgentLaunchSchema } from "../schemas/agent.js";
 import { loadWorkspaceMcp } from "../runtime/workspace-mcp.js";
+import { readRunStdout } from "../runtime/run-output.js";
 
 const TURN_LIMIT = 40;
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -89,13 +91,7 @@ async function priorSessionBrief(ctx: Ctx, run: { analyzePrior?: boolean; priorF
   if (!run.analyzePrior || !run.priorFailedRunId) return "";
   const prior = await loadRun(ctx, run.priorFailedRunId);
   if (!prior.ok) return "";
-  const logs = path.join(runRootFromFile(prior.data.file), "logs");
-  let last = "";
-  try {
-    last = await readFile(path.join(logs, "stdout.log"), "utf8");
-  } catch {
-    last = "";
-  }
+  const last = (await readRunStdout(runRootFromFile(prior.data.file))).toString("utf8");
   const clip = last.trim().slice(-12_000);
   if (!clip) return "\n\nPrior run ended without a saved transcript. Start this step using the current brief.";
   return `\n\nAnalyze the prior run transcript before continuing from the requested step. Do not repeat completed work.\n\n--- prior stdout ---\n${clip}\n--- end prior stdout ---`;
@@ -182,10 +178,13 @@ async function runWorkerLoop(
     formatResolutions(existing.ok ? existing.data : []) +
     (await priorSessionBrief(ctx, startState));
   const planning = startState.status === "planning" && task.data.subtasks.length === 0;
+  const scope = { agent: runScope?.assigneeSlug ?? undefined, channel: runScope?.channelSlug ?? null };
+  const catalog = planning ? await listSkills(ctx, { enabled: true, runtime: spec.runtime }) : ok([]);
+  const availableSkills = catalog.ok ? catalog.data.filter((skill) => skillInScope(skill, scope.agent, scope.channel)).map((skill) => skill.slug) : [];
   let prompt = startState.waitingCheckIn
     ? CHECK_IN_PROMPT
     : planning
-      ? `${dump}\n\nThis run is planning. Call runs_setPlan with ordered steps (label, optional skill_slug, notes, optional absorbs_subtask_id). Then continue the first step.`
+      ? `${dump}\n\nThis run is planning. Call runs_setPlan with ordered steps (label, optional skill_slug, notes, optional absorbs_subtask_id). Then continue the first step.${availableSkills.length ? `\nAvailable skills to select in the plan: ${availableSkills.join(", ")}.` : ""}`
       : dump;
   let turns = 0;
   let rateLimitRetries = 0;
@@ -204,7 +203,7 @@ async function runWorkerLoop(
 
     const latestTask = await getTask(ctx, task.data.id);
     if (latestTask.ok) {
-      const skill = await stageStepSkill(ctx, work, currentStepSkillSlug(latestTask.data, current.data.run), spec.runtime, Boolean(startState.nativeAgent));
+      const skill = await stageStepSkill(ctx, work, currentStepSkillSlug(latestTask.data, current.data.run), spec.runtime, scope);
       if (!skill.ok) {
         await failRun(ctx, runId, { kind: "invalid_result", reason: skill.error });
         return ok({ id: runId, status: "failed" });
@@ -227,9 +226,7 @@ async function runWorkerLoop(
         preparedWorkspace: Boolean(startState.nativeAgent),
       },
       logs,
-      (event) => {
-        void appendJsonl(path.join(root, "events.jsonl"), { at: nowIso(), event });
-      },
+      path.join(root, "events.jsonl"),
     );
     if (turn.sessionId) sessionId = turn.sessionId;
     // Read again: a person or the agent's own tools may have changed the run during the turn.

@@ -27,18 +27,7 @@ export async function completeSuccessfulRun(
   });
   if (!reported.ok) return reported;
   const now = nowIso();
-  const saved = await persistRun(
-    ctx,
-    {
-      ...loaded.data.run,
-      status: "completed",
-      finishedAt: now,
-      finalSummary: input.summary ?? null,
-    },
-    loaded.data.file,
-  );
-  if (!saved.ok) return saved;
-  const task = await getTask(ctx, saved.data.taskId);
+  const task = await getTask(ctx, loaded.data.run.taskId);
   if (task.ok) {
     const doneStatus = task.data.cronExpression ? "todo" : "done";
     await writeJsonFile(taskPath(ctx.home, task.data.projectSlug, task.data.id), {
@@ -60,6 +49,20 @@ export async function completeSuccessfulRun(
       updatedAt: now,
       isDeleted: task.data.isDeleted,
     });
+  }
+  // The progress stream closes on the terminal run status.
+  const saved = await persistRun(
+    ctx,
+    {
+      ...loaded.data.run,
+      status: "completed",
+      finishedAt: now,
+      finalSummary: input.summary ?? null,
+    },
+    loaded.data.file,
+  );
+  if (!saved.ok) return saved;
+  if (task.ok) {
     await fanOutNotice(ctx, {
       kind: "run_succeeded",
       title: `Run completed: ${task.data.title}`,

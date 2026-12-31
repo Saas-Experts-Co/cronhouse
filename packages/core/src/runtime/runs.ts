@@ -15,6 +15,7 @@ import { resolveInside } from "../safe-path.js";
 import { homePaths, projectAssetsDir, runDir, taskPath } from "../paths.js";
 import { loadNativeDefinition } from "./agent-defs.js";
 import { prepareRuntimeWorkspace } from "./workspace.js";
+import { readRunEvents } from "./run-output.js";
 
 export async function startRun(
   ctx: Ctx,
@@ -59,6 +60,8 @@ export async function startRun(
 
   const prepared = await prepareRuntimeWorkspace(ctx, path.join(dir, "work"), {
     runtime, agent, project: task.projectSlug, channel: task.channelSlug, selected: selected.data,
+    taskSkills: new Set([task.stepSkillSlug, ...task.subtasks.map((step) => step.stepSkillSlug)]
+      .filter((slug): slug is string => slug !== null)),
   });
   if (!prepared.ok) return prepared;
   const snapshot = await writeJsonFile(path.join(dir, "input", "native-agent.json"), selected.data.launch);
@@ -207,25 +210,8 @@ export async function listRunEvents(
 ): Promise<Result<unknown[]>> {
   const loaded = await loadRun(ctx, runId);
   if (!loaded.ok) return loaded;
-  const { readFile } = await import("node:fs/promises");
-  let raw = "";
-  try {
-    raw = await readFile(path.join(path.dirname(loaded.data.file), "events.jsonl"), "utf8");
-  } catch {
-    return ok([]);
-  }
-  const lines = raw
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((l) => {
-      try {
-        return JSON.parse(l) as unknown;
-      } catch {
-        return l;
-      }
-    });
-  const since = opts.since ?? 0;
-  return ok(lines.slice(since));
+  const events = await readRunEvents(path.dirname(loaded.data.file));
+  return ok(events.slice(opts.since ?? 0));
 }
 
 export async function retryRun(

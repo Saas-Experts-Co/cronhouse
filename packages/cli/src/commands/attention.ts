@@ -101,6 +101,15 @@ export const run = defineCommand({
         });
       },
     }),
+    prune: defineCommand({
+      meta: { name: "prune", description: "Apply the workspace run retention policy" },
+      args: { home: homeArg, json: jsonArg },
+      async run({ args }: { args: CliArgs }) {
+        await withApi(args.home, Boolean(args.json), async (a) => {
+          printResult(await a.runs.pruneExpired(), Boolean(args.json));
+        });
+      },
+    }),
   },
 });
 

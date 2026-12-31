@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let an owner set how long finished task runs stay on disk, and whether expired runs are deleted, zipped into `workspace/run-archive/`, or moved into `workspace/run-backup/`.
+
 ## 0.1.3
 
 - Register MCP servers in the cronhouse workspace and grant access by workspace, project, or agent for task runs and agent chats.

@@ -63,6 +63,7 @@ const taskFields = {
 
 const TERMINAL = ["completed", "failed", "cancelled"];
 const EVENT_POLL_MS = 1_000;
+const eventCursor = z.coerce.number().int().nonnegative();
 
 async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "cronhouse-upload-"));
@@ -353,6 +354,7 @@ export const ROUTES: Route[] = [
   route("GET", "/v1/runs", "run list", ({ api, query }) => api.runs.list(query), {
     query: q({ task: opt, status: opt }),
   }),
+  route("POST", "/v1/runs/prune", "run prune", ({ api }) => api.runs.pruneExpired()),
   route("GET", "/v1/runs/:id", "run get", ({ api, id }) => api.runs.get(id)),
   route(
     "GET",
@@ -361,14 +363,33 @@ export const ROUTES: Route[] = [
     async ({ api, id, query, c, stillSignedIn }) => {
       const first = await api.runs.events(id, { since: query.since });
       if (!first.ok || !c.req.header("accept")?.includes("text/event-stream")) return first;
+      const lastEventId = eventCursor.optional().safeParse(c.req.header("Last-Event-ID"));
+      const since = query.since ?? (lastEventId.success ? lastEventId.data : undefined) ?? 0;
       return streamSSE(c, async (stream) => {
-        let at = query.since ?? 0;
+        let at = since;
+        let previousProgress: string | undefined;
         while (!stream.aborted) {
           if (!(await stillSignedIn())) return;
           // Read the status first, so events written just before the run ends are still sent.
           const run = await api.runs.get(id);
+          if (!run.ok) return;
+          const task = await api.tasks.get(run.data.taskId);
           const next = await api.runs.events(id, { since: at });
-          if (!run.ok || !next.ok) return;
+          if (!next.ok) return;
+          const progress = JSON.stringify({
+            runId: id,
+            taskId: run.data.taskId,
+            runStatus: run.data.status,
+            taskStatus: task.ok ? task.data.status : null,
+            currentStepId: run.data.currentStepId,
+            steps: task.ok ? task.data.subtasks.map(({ id, title, stepOrdinal, stepStatus, percentComplete }) => ({
+              id, title, stepOrdinal, stepStatus, percentComplete,
+            })) : [],
+          });
+          if (progress !== previousProgress) {
+            await stream.writeSSE({ event: "progress", data: progress });
+            previousProgress = progress;
+          }
           for (const event of next.data) {
             at += 1;
             await stream.writeSSE({ id: String(at), event: "run", data: JSON.stringify(event) });
@@ -381,7 +402,7 @@ export const ROUTES: Route[] = [
         }
       });
     },
-    { query: q({ since: z.coerce.number().int().min(0).optional() }) },
+    { query: q({ since: eventCursor.optional() }) },
   ),
   route("GET", "/v1/runs/:id/logs", "run logs", ({ api, id }) => api.runs.logs(id)),
   route("POST", "/v1/runs/:id/pause", "run pause", ({ api, id }) => api.runs.pause(id)),

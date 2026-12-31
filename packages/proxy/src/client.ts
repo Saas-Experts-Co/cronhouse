@@ -238,6 +238,7 @@ export function createRemoteApi(opts: RemoteOptions): CronhouseApi {
       cancel: (id, reason) => http.json("POST", at("/v1/runs", id, "/cancel"), { body: { reason } }),
       retry: (id, input) => http.json("POST", at("/v1/runs", id, "/retry"), { body: { fromStep: input?.fromStep } }),
       analyzeFailure: (id) => http.json("POST", at("/v1/runs", id, "/analyze-failure")),
+      pruneExpired: () => http.json("POST", "/v1/runs/prune"),
       setStep: localOnly,
       fail: localOnly,
     },

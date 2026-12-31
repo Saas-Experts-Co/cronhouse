@@ -65,6 +65,9 @@ async function runs(w: World): Promise<void> {
   await w.local(["secret", "set", "TOKEN"], { stdin: "secret-value-9" });
   await w.local(["asset", "put", "docs", "brief.md", "--file", await w.write("brief.md", "Read me")]);
   const attached = await w.write("photo.png", "pixels");
+  const rawDiagnostic = "Unstructured diagnostic: café\r\n";
+  const rawBytes = Buffer.concat([Buffer.from(rawDiagnostic), Buffer.from([0xff])]);
+  const split = rawBytes.indexOf(0xc3) + 1;
   const legacy = w.file("agents", "bot", "workspace");
   mkdirSync(legacy, { recursive: true });
   writeFileSync(path.join(legacy, "unrelated.txt"), "Do not stage me");
@@ -86,7 +89,8 @@ async function runs(w: World): Promise<void> {
             { name: "reports_write", args: { filename: "../out.md", body: "# Out" } },
             { name: "secrets_resolve", args: { name: "TOKEN" } },
           ],
-          events: [{ type: "note", text: "halfway" }],
+          events: ['  { "type": "note", "text": "halfway" }\r'],
+          sleepMs: w.pass === "proxy" ? 1_600 : undefined,
           say: block({ outcome: report }),
         },
         { say: block({ outcome: report, completion: null }) },
@@ -107,11 +111,16 @@ async function runs(w: World): Promise<void> {
   assert.equal(runFile(w, plan).nativeAgent.name, "bot");
   assert.equal(w.has(...plan.dir, "work", "unrelated.txt"), false);
   assert.ok(w.has(...plan.dir, "work", ".codex", "agents", "bot.toml"));
-  assert.ok(w.has(...plan.dir, "work", ".agents", "skills", "task-writer", "SKILL.md"));
+  assert.equal(w.has(...plan.dir, "work", ".codex", "agents", "cronhouse.toml"), false);
+  assert.equal(w.has(...plan.dir, "work", ".agents", "skills", "task-writer", "SKILL.md"), false);
+  assert.equal(w.has(...plan.dir, "work", ".agents", "skills", "skill-builder", "SKILL.md"), false);
+  const live = w.pass === "proxy"
+    ? w.fetch("GET", `/v1/runs/${plan.run}/events`, { token: await w.token(), headers: { accept: "text/event-stream" } })
+    : null;
   const fail = await begin(
     w,
     "fail",
-    { turns: [{ say: FAILED }], analysis: { tools: [{ name: "analyze_task_run_failure", args: { summary_title: "No access", report_md: "The site refused the agent.", classification: "access" } }] } },
+    { turns: [{ say: FAILED, stdoutChunks: [rawBytes.subarray(0, split).toString("hex"), rawBytes.subarray(split).toString("hex")] }], analysis: { tools: [{ name: "analyze_task_run_failure", args: { summary_title: "No access", report_md: "The site refused the agent.", classification: "access" } }] } },
     { flags: ["--channel", "ops"], body: { subtasks: [{ title: "First", outcomeKind: "report" }, { title: "Second", outcomeKind: "report" }] } },
   );
   const noblock = await begin(w, "noblock", { turns: [{ say: "I forgot the format.", stdoutOnly: true }] });
@@ -121,16 +130,37 @@ async function runs(w: World): Promise<void> {
     reviews: [{ ...APPROVED, verdict: "blocked", reason: "The source is offline" }],
   });
   const looped = await begin(w, "looped", { turns: [{ say: block({ status: "continue", outcome: null, completion: null }) }], analysis: { exit: 1 } });
-  const claude = await begin(w, "claude", { turns: [{ say: "done" }] }, { agent: "clo", run: ["--model", "m-9"] });
+  const claude = await begin(w, "claude", { turns: [{ say: "done" }] }, {
+    agent: "clo", run: ["--model", "m-9"], body: { stepSkillSlug: "task-writer" },
+  });
+  assert.ok(w.has(...claude.dir, "work", ".claude", "skills", "task-writer", "SKILL.md"));
+  assert.equal(w.has(...claude.dir, "work", ".claude", "skills", "skill-builder", "SKILL.md"), false);
 
-  if (w.pass === "proxy") {
-    // A stream opened now follows the run to its end.
-    const live = w.fetch("GET", `/v1/runs/${plan.run}/events`, { token: await w.token(), headers: { accept: "text/event-stream" } });
+  if (live) {
     const text = (await live).body.toString("utf8");
+    const progress = [...text.matchAll(/^event: progress\ndata: (.+)$/gm)].map((match) => JSON.parse(match[1]!));
+    assert.ok(progress.some((p) => p.runStatus === "running" && p.taskStatus === "todo"
+      && p.steps.some((step: any) => step.id === p.currentStepId && step.title === "Draft"
+        && step.stepStatus === "in_progress" && step.percentComplete === 40)), JSON.stringify(progress));
+    assert.deepEqual([progress.at(-1).runId, progress.at(-1).taskId, progress.at(-1).runStatus, progress.at(-1).taskStatus],
+      [plan.run, plan.task, "completed", "done"]);
     assert.match(text, /event: run\ndata: .*halfway/);
     assert.match(text, /event: end\ndata: \{"status":"completed"\}/);
+    const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]));
+    assert.deepEqual(ids, ids.map((_, index) => index + 1));
+    assert.ok(ids.length > 0);
+    const resumed = await w.fetch("GET", `/v1/runs/${plan.run}/events`, {
+      token: await w.token(),
+      headers: { accept: "text/event-stream", "Last-Event-ID": String(ids.at(-1)) },
+    });
+    const replay = resumed.body.toString("utf8");
+    assert.match(replay, /event: progress\ndata: .*"runStatus":"completed"/);
+    assert.match(replay, /event: end\ndata: \{"status":"completed"\}/);
+    assert.doesNotMatch(replay, /event: run\n/);
   }
   const done = await settle(w, plan, "completed");
+  assert.ok(w.has(...plan.dir, "work", ".agents", "skills", "task-writer", "SKILL.md"));
+  assert.equal(w.has(...plan.dir, "work", ".agents", "skills", "skill-builder", "SKILL.md"), false);
   assert.deepEqual([done.finalSummary, done.nativeSessionId], ["All written.", "fake-plan"]);
   const planned = taskFile(w, plan);
   assert.equal(planned.status, "done");
@@ -153,6 +183,10 @@ async function runs(w: World): Promise<void> {
   const failed = await settle(w, fail, "failed");
   assert.deepEqual([failed.failureKind, failed.failureText, failed.failureAnalysis.classification], ["agent_fail", "No access to the site", "access"]);
   assert.equal(w.text(...fail.dir, "output", "files", "failure-analysis.md"), "The site refused the agent.\n");
+  const captured = Buffer.concat(w.jsonl(...fail.dir, "events.jsonl").filter((row) => row.stream === "stdout").map((row) =>
+    row.base64 === undefined ? Buffer.from(row.text, "utf8") : Buffer.from(row.base64, "base64")));
+  assert.deepEqual(captured.subarray(-rawBytes.length), rawBytes);
+  assert.ok(turnsOf(w, "fail", "analysis").some((call) => call.prompt.includes(rawDiagnostic.trim())));
   assert.equal(taskFile(w, fail).status, "todo");
   const unread = await settle(w, noblock, "failed");
   assert.deepEqual([unread.failureKind, unread.failureAnalysis.classification], ["invalid_result", "agent_result_invalid"]);
@@ -170,6 +204,14 @@ async function runs(w: World): Promise<void> {
   const other = await settle(w, claude, "completed");
   assert.deepEqual([other.runtime, other.model], ["claude", "m-9"]);
   assert.ok(turnsOf(w, "claude")[0].argv.join(" ").includes("--model m-9"));
+  if (w.pass === "proxy") {
+    const stream = await w.fetch("GET", `/v1/runs/${claude.run}/events`, {
+      token: await w.token(), headers: { accept: "text/event-stream" },
+    });
+    const text = stream.body.toString("utf8");
+    assert.match(text, /event: progress\ndata: .*"runStatus":"completed"/);
+    assert.match(text, /event: run\ndata: .*"type":"assistant"/);
+  }
 
   // Reads.
   assert.deepEqual(await w.ok(["run", "get", plan.run]), done);
@@ -178,10 +220,22 @@ async function runs(w: World): Promise<void> {
   assert.deepEqual(await runIds("--task", plan.task), [plan.run]);
   assert.deepEqual(await runIds("--status", "completed"), [plan.run, claude.run].sort());
   const events = await w.ok<any[]>(["run", "events", plan.run]);
-  assert.deepEqual(events, w.jsonl(...plan.dir, "events.jsonl"));
+  assert.ok(events.some((event) => event.event?.text === "halfway"));
   assert.deepEqual(await w.ok(["run", "events", plan.run, "--since", "2"]), events.slice(2));
   const logs = await w.ok<any[]>(["run", "logs", plan.run]);
-  assert.ok(logs.some((l) => l.source === "stdout.log") && logs.some((l) => l.source === "last-message-2.txt"));
+  assert.equal(w.has(...plan.dir, "logs", "stdout.log"), false);
+  assert.ok(logs.some((l) => l.source === "stdout.log" && l.body.includes('  { "type": "note", "text": "halfway" }\r\n')));
+  assert.ok(logs.some((l) => l.source === "last-message-2.txt"));
+
+  // A run that started on an older version can still read its original log and events.
+  writeFileSync(w.file(...fail.dir, "logs", "stdout.log"), "Older stdout entries\r\n");
+  const eventFile = w.file(...fail.dir, "events.jsonl");
+  const oldEvent = { at: "2026-01-01T00:00:00.000Z", event: { type: "note", text: "older event" } };
+  writeFileSync(eventFile, `${JSON.stringify(oldEvent)}\n${readFileSync(eventFile, "utf8")}`);
+  const mixedLogs = await w.ok<any[]>(["run", "logs", fail.run]);
+  const mixedStdout = mixedLogs.find((log) => log.source === "stdout.log").body;
+  assert.ok(mixedStdout.startsWith("Older stdout entries\r\n") && mixedStdout.endsWith(`${rawDiagnostic}�`));
+  assert.deepEqual((await w.ok<any[]>(["run", "events", fail.run]))[0], oldEvent);
 
   const stored = w.json(...plan.dir, "output", "report.json");
   assert.deepEqual([stored.reportType, stored.runId, stored.summary, stored.files], ["task_outcome", plan.run, "All written.", [{ path: "out.md", filename: "out.md" }]]);
@@ -221,7 +275,7 @@ async function runs(w: World): Promise<void> {
   assert.deepEqual([runFile(w, again).priorFailedRunId, runFile(w, again).resumeFromStepId], [fail.run, second.id]);
   assert.equal(taskFile(w, fail).subtasks[0].stepStatus, "done");
   await settle(w, again, "failed");
-  assert.ok(turnsOf(w, "fail").some((c) => c.prompt.includes("Analyze the prior run transcript")));
+  assert.ok(turnsOf(w, "fail").some((c) => c.prompt.includes("Analyze the prior run transcript") && c.prompt.includes(rawDiagnostic.trim())));
   const whole = await retry();
   assert.equal(runFile(w, whole).resumeFromStepId, null);
   await settle(w, whole, "failed");
@@ -634,6 +688,71 @@ async function schedule(w: World): Promise<void> {
   }
 }
 
+function ageRun(w: World, job: Job, days: number): void {
+  const file = runFile(w, job);
+  const at = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  writeFileSync(w.file(...job.dir, "run.json"), `${JSON.stringify({ ...file, finishedAt: at, updatedAt: at }, null, 2)}\n`);
+}
+
+async function expiredJob(w: World, name: string): Promise<Job> {
+  const job = await begin(w, name, { turns: [{ say: "done" }] });
+  await w.ok(["run", "cancel", job.run]);
+  ageRun(w, job, 40);
+  return job;
+}
+
+function assertPruned(
+  result: { pruned: Array<{ id: string; action: string; destination: string | null }> },
+  job: Job,
+  action: string,
+  destination: string | null,
+): void {
+  if (!result.pruned.length) return;
+  assert.deepEqual(
+    result.pruned.map((row) => ({ id: row.id, action: row.action, destination: row.destination })),
+    [{ id: job.run, action, destination }],
+  );
+}
+
+async function retention(w: World): Promise<void> {
+  await crew(w);
+  const live = await begin(w, "retain-live", { turns: [{ sleepMs: 90_000, say: "done" }] });
+  const fresh = await begin(w, "retain-fresh", { turns: [{ say: "done" }] });
+  await w.ok(["run", "cancel", fresh.run]);
+  const idle = await w.ok(["run", "prune"]);
+  assert.deepEqual([idle.keepForDays, idle.onExpire, idle.pruned], [null, null, []]);
+
+  await w.ok(["config", "set", "runs.keepForDays", "30"]);
+  await w.ok(["config", "set", "runs.onExpire", "delete"]);
+  const doomedDelete = await begin(w, "retain-delete", { turns: [{ say: "done" }] });
+  await settle(w, doomedDelete, "completed");
+  const report = w.json(...doomedDelete.dir, "output", "report.json");
+  ageRun(w, doomedDelete, 40);
+  const deleted = await w.ok(["run", "prune"]);
+  assertPruned(deleted, doomedDelete, "delete", null);
+  await w.gone(doomedDelete.run, ...doomedDelete.dir, "run.json");
+  await w.gone(report.id, ...doomedDelete.dir, "output", "report.json");
+  assert.equal(w.has(...fresh.dir, "run.json"), true);
+  assert.equal(w.has(...live.dir, "run.json"), true);
+  assert.equal((await w.row(fresh.run))!.status, "cancelled");
+  assert.ok(await w.row(live.run));
+
+  await w.ok(["config", "set", "runs.onExpire", "zip"]);
+  const doomedZip = await expiredJob(w, "retain-zip");
+  const zipRel = ["workspace", "run-archive", "docs", doomedZip.task, `${doomedZip.run}.zip`];
+  assertPruned(await w.ok(["run", "prune"]), doomedZip, "zip", zipRel.join("/"));
+  await w.gone(doomedZip.run, ...doomedZip.dir, "run.json");
+  assert.equal(readFileSync(w.file(...zipRel)).subarray(0, 2).toString(), "PK");
+
+  await w.ok(["config", "set", "runs.onExpire", "move"]);
+  const doomedMove = await expiredJob(w, "retain-move");
+  const dest = ["workspace", "run-backup", "docs", doomedMove.task, doomedMove.run];
+  assertPruned(await w.ok(["run", "prune"]), doomedMove, "move", dest.join("/"));
+  await w.gone(doomedMove.run, ...doomedMove.dir, "run.json");
+  assert.equal(w.json(...dest, "run.json").id, doomedMove.run);
+  await w.ok(["run", "cancel", live.run]);
+}
+
 export const running: Group[] = [
   {
     name: "runs",
@@ -647,6 +766,7 @@ export const running: Group[] = [
   { name: "answers", leaves: [], passes: ["native", "proxy"], run: answers },
   { name: "workspace-connectors", leaves: [], passes: ["native", "proxy"], run: workspaceConnectors },
   { name: "control", leaves: ["task run", "run pause", "run resume", "run cancel"], passes: ["native", "proxy"], postgres: true, run: control },
+  { name: "retention", leaves: ["run prune"], passes: ["native", "proxy"], postgres: true, run: retention },
   {
     name: "proposals",
     leaves: ["proposal list", "proposal get", "proposal approve", "proposal edit", "proposal reject", "proposal redo", "proposal split"],

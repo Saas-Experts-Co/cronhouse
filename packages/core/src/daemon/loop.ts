@@ -11,6 +11,7 @@ import { listRuns } from "../runtime/runs.js";
 import { failRun } from "../runtime/steps.js";
 import { flushNotificationEmail } from "../runtime/email.js";
 import { analyzeQueuedFailures } from "../runtime/failure-analysis.js";
+import { pruneExpiredRuns } from "../runtime/run-retention.js";
 import { startRunWorker } from "../worker/run-worker.js";
 import { nowIso } from "../time.js";
 import { selfCommand } from "./self-command.js";
@@ -144,6 +145,7 @@ async function loop(ctx: Ctx, lockFile: string, listener: DaemonListener | null)
     await scheduleTick(ctx);
     await watchdogStuckRuns(ctx);
     await pruneOldNotifications(ctx);
+    await pruneExpiredRuns(ctx);
     const { recoverOrphanChats } = await import("../chat/sessions.js");
     await recoverOrphanChats(ctx);
     await flushNotificationEmail(ctx);

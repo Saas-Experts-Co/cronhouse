@@ -151,6 +151,10 @@ for (const [name, body] of Object.entries(step.files ?? {})) {
 if (step.sleepMs) await new Promise((r) => setTimeout(r, step.sleepMs));
 if (step.stderr) process.stderr.write(`${step.stderr}\n`);
 for (const event of step.events ?? []) console.log(typeof event === "string" ? event : JSON.stringify(event));
+for (const chunk of step.stdoutChunks ?? []) {
+  await new Promise((resolve) => process.stdout.write(Buffer.from(chunk, "hex"), resolve));
+  await new Promise((resolve) => setTimeout(resolve, 15));
+}
 
 const said = step.say === "done" ? done : fill(step.say);
 if (said !== undefined && said !== null) {

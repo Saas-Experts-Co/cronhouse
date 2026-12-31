@@ -20,6 +20,8 @@ export function homePaths(home: string) {
     notifications: path.join(home, "notifications"),
     chats: path.join(home, "chats"),
     workspace: path.join(home, "workspace"),
+    runArchive: path.join(home, "workspace", "run-archive"),
+    runBackup: path.join(home, "workspace", "run-backup"),
     daemonLock: path.join(home, "daemon.lock"),
     daemonStop: path.join(home, "daemon.stop"),
     proxyKey: path.join(home, "certs", "proxy.key"),

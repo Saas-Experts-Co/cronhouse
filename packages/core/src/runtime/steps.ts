@@ -105,6 +105,14 @@ export async function failRun(
       await withdrawProposal(ctx, p.id, "run failed");
     }
   }
+  const task = await getTask(ctx, loaded.data.run.taskId);
+  if (task.ok) {
+    await writeJsonFile(taskPath(ctx.home, task.data.projectSlug, task.data.id), {
+      ...task.data,
+      status: "todo",
+      updatedAt: now,
+    });
+  }
   await persistRun(
     ctx,
     {
@@ -132,13 +140,7 @@ export async function failRun(
     failureKind: input.kind ?? "agent_fail",
     failureText: input.reason,
   });
-  const task = await getTask(ctx, loaded.data.run.taskId);
   if (task.ok) {
-    await writeJsonFile(taskPath(ctx.home, task.data.projectSlug, task.data.id), {
-      ...task.data,
-      status: "todo",
-      updatedAt: now,
-    });
     await fanOutNotice(ctx, {
       kind: "run_failed",
       title: `Run failed: ${task.data.title}`,

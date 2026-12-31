@@ -1,11 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { finished } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import type { AdapterSpec, AdapterStart } from "./types.js";
 import { parseSessionId } from "./types.js";
 import { resolveBin } from "./resolve-bin.js";
 import { resultBlockSchema, taskCompletionProblem, type ResultBlock } from "../schemas/result-block.js";
+import { stdoutRecord } from "../runtime/run-output.js";
+import { nowIso } from "../time.js";
 
 export type SpawnResult = {
   exitCode: number | null;
@@ -220,15 +224,18 @@ export async function runAdapterTurn(
   spec: AdapterSpec,
   opts: AdapterStart,
   logsDir: string,
-  onEvent?: (event: unknown) => void,
+  eventsFile?: string,
 ): Promise<SpawnResult> {
   await mkdir(logsDir, { recursive: true });
   const resolved = resolveBin(spec.bin);
   const child = spawnAdapter(spec, opts);
   const pidFile = path.join(logsDir, "adapter.pid");
-  if (child.pid) await writeFile(pidFile, `${child.pid}\n`, "utf8");
-  const stdoutLog = createWriteStream(path.join(logsDir, "stdout.log"), { flags: "a" });
+  const stdoutLog = createWriteStream(eventsFile ?? path.join(logsDir, "stdout.log"), { flags: "a" });
   const stderrLog = createWriteStream(path.join(logsDir, "stderr.log"), { flags: "a" });
+  const logsFinished = Promise.all([finished(stdoutLog), finished(stderrLog)]);
+  void logsFinished.catch(() => undefined);
+  if (eventsFile) stdoutLog.write(`${JSON.stringify({ stream: "stdout-start", at: nowIso() })}\n`);
+  const decoder = new StringDecoder("utf8");
   const loggedArgs = spec.argv(opts).map((arg) => arg.startsWith("developer_instructions=") ? "developer_instructions=[redacted]" : arg);
   stderrLog.write(`spawn ${resolved.command} ${JSON.stringify([...resolved.prefixArgs, ...loggedArgs])}\n`);
   let stdout = "";
@@ -247,9 +254,9 @@ export async function runAdapterTurn(
   };
 
   child.stdout?.on("data", (chunk: Buffer) => {
-    const text = chunk.toString("utf8");
+    const text = decoder.write(chunk);
     stdout += text;
-    stdoutLog.write(text);
+    stdoutLog.write(eventsFile ? `${JSON.stringify(stdoutRecord(chunk, nowIso()))}\n` : chunk);
     buffer += text;
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() ?? "";
@@ -264,7 +271,6 @@ export async function runAdapterTurn(
         if (parsed.success) result = parsed.data;
         consider(textFromEvent(event));
         finalText = finalTextFromEvent(event) || finalText;
-        onEvent?.(event);
       } catch {
         consider(trimmed);
       }
@@ -273,13 +279,10 @@ export async function runAdapterTurn(
   child.stderr?.on("data", (chunk: Buffer) => {
     const text = chunk.toString("utf8");
     stderr += text;
-    stderrLog.write(text);
+    stderrLog.write(chunk);
   });
 
-  child.stdin?.write(opts.prompt);
-  child.stdin?.end();
-
-  const exitCode = await new Promise<number | null>((resolve) => {
+  const exit = new Promise<number | null>((resolve) => {
     child.on("error", (e) => {
       const msg = `spawn error: ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`;
       stderr += msg;
@@ -288,9 +291,19 @@ export async function runAdapterTurn(
     });
     child.on("close", (code) => resolve(code));
   });
+  if (child.pid) await writeFile(pidFile, `${child.pid}\n`, "utf8");
+  child.stdin?.write(opts.prompt);
+  child.stdin?.end();
+  const exitCode = await exit;
+  stdout += decoder.end();
+  if (eventsFile) stdoutLog.write(`${JSON.stringify({ stream: "stdout-end", at: nowIso() })}\n`);
   stdoutLog.end();
   stderrLog.end();
-  await rm(pidFile, { force: true });
+  try {
+    await logsFinished;
+  } finally {
+    await rm(pidFile, { force: true });
+  }
 
   let lastMessage = "";
   if (opts.lastMessagePath) {

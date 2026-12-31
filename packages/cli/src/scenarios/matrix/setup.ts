@@ -58,6 +58,9 @@ async function config(w: World): Promise<void> {
     ["email.from", "Cron <c@test.example>", (c) => c.email, { from: "Cron <c@test.example>", apiKey: "SG.x" }],
     ["proxy.host", "127.0.0.1", (c) => c.proxy.host, "127.0.0.1"],
     ["proxy.port", "9443", (c) => c.proxy.port, 9443],
+    ["runs.keepForDays", "30", (c) => c.runs, { keepForDays: 30, onExpire: "zip" }],
+    ["runs.onExpire", "delete", (c) => c.runs, { keepForDays: 30, onExpire: "delete" }],
+    ["runs.keepForDays", "null", (c) => c.runs, { keepForDays: null, onExpire: "delete" }],
   ];
   for (const [key, value, read, want] of settings) {
     await w.ok(["config", "set", key, value]);
@@ -69,6 +72,8 @@ async function config(w: World): Promise<void> {
     await w.fail(["config", "set", "runtimes", "gpt"], "invalid_config");
     await w.fail(["config", "set", "proxy.port", "99999"], "invalid_config");
     await w.fail(["config", "set", "proxy.port", " "], "invalid_config");
+    await w.fail(["config", "set", "runs.keepForDays", "0"], "invalid_config");
+    await w.fail(["config", "set", "runs.onExpire", "wipe"], "invalid_config");
   });
   // The index keys decide which database opens next, so they are checked last and only as stored values.
   if (w.pass === "native" && !PG_URL) {

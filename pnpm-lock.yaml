@@ -61,6 +61,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(kysely@0.28.21)(postgres@3.4.12)
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       postgres:
         specifier: ^3.4.7
         version: 3.4.12

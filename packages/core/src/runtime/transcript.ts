@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Ctx } from "../context.js";
 import { err, ok, type Result } from "../result.js";
 import { loadRun, runRootFromFile } from "./store.js";
+import { readRunStdout } from "./run-output.js";
 
 export type TranscriptEntry = {
   source: string;
@@ -24,7 +25,7 @@ export async function listRunTranscript(ctx: Ctx, runId: string): Promise<Result
   const root = runRootFromFile(loaded.data.file);
   const logs = path.join(root, "logs");
   const out: TranscriptEntry[] = [];
-  const stdout = await readIfExists(path.join(logs, "stdout.log"));
+  const stdout = (await readRunStdout(root)).toString("utf8").slice(-80_000);
   const stderr = await readIfExists(path.join(logs, "stderr.log"), 20_000);
   if (stdout.trim()) out.push({ source: "stdout.log", body: stdout });
   if (stderr.trim()) out.push({ source: "stderr.log", body: stderr });

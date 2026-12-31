@@ -388,6 +388,7 @@ export function scopeApi(raw: CronhouseApi, ctx: Ctx, actor: Actor): CronhouseAp
       resume: (id) => when(onRow("run", id, writeProject), () => raw.runs.resume(id)),
       cancel: (id, reason) => when(onRow("run", id, writeProject), () => raw.runs.cancel(id, reason)),
       retry: (id, opts) => when(onRow("run", id, writeProject), () => raw.runs.retry(id, opts)),
+      pruneExpired: ownerOnly,
       setStep: (input) => when(onRow("run", input.runId, writeProject), () => raw.runs.setStep(input)),
       fail: (id, input) => when(onRow("run", id, writeProject), () => raw.runs.fail(id, input)),
       analyzeFailure: (id) => when(onRow("run", id, writeProject), () => raw.runs.analyzeFailure(id)),

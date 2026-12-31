@@ -37,6 +37,8 @@ const ALLOWED = new Set([
   "email.apiKey",
   "proxy.host",
   "proxy.port",
+  "runs.keepForDays",
+  "runs.onExpire",
 ]);
 
 export async function setConfigKey(home: string, key: string, value: string): Promise<Result<InstallationConfig>> {
@@ -67,6 +69,14 @@ export async function setConfigKey(home: string, key: string, value: string): Pr
     next.proxy = { ...DEFAULT_PROXY, ...next.proxy, host: value };
   } else if (key === "proxy.port") {
     next.proxy = { ...DEFAULT_PROXY, ...next.proxy, port: value.trim() ? Number(value) : Number.NaN };
+  } else if (key === "runs.keepForDays") {
+    const keepForDays = value === "null" || value === "" ? null : Number(value);
+    next.runs = {
+      keepForDays: keepForDays === null || Number.isInteger(keepForDays) ? keepForDays : Number.NaN,
+      onExpire: next.runs?.onExpire ?? "zip",
+    };
+  } else if (key === "runs.onExpire") {
+    next.runs = { keepForDays: next.runs?.keepForDays ?? null, onExpire: value as "delete" | "zip" | "move" };
   }
   const parsed = installationConfigSchema.safeParse(next);
   if (!parsed.success) return err("invalid_config", parsed.error.message);
